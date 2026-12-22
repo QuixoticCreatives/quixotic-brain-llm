@@ -1,7 +1,7 @@
 """Sales Hub conversation export: labelling + anonymisation (owner request 2026-12-21; docs/PRD_GAPS.md)."""
 import json
 
-from backend.sales_memory.saleshub_export import MAX_MESSAGES, build_record
+from backend.sales_memory.saleshub_export import MAX_MESSAGES, build_record, is_quality
 
 CLIENT = {
     "id": 4242, "handle": "pixelqueen", "name_on_payment": "Maria Gonzalez", "email": "maria.g@example.com",
@@ -98,3 +98,34 @@ def test_common_words_count_conversations_not_repeats():
 
 def test_no_messages_returns_none():
     assert build_record(CLIENT, [], [], salt="s") is None
+
+
+# ---- paid-only quality set (owner 2026-12-22: "only ... the client have paid", "no noise") ----
+def _long_chat(n_seller=14, n_customer=6):
+    out = [msg("2026-03-08 10:%02d:00" % i, int(i >= n_customer), f"line {i}", author="x") for i in range(n_customer + n_seller)]
+    return out
+
+
+def test_links_name_intros_cashtags_and_addresses_are_removed():
+    body = "My name is Zorblat, see https://twitch.tv/zorb or zorb.gg pay $zorbcash at 12 Maple Street"
+    rec = build_record(CLIENT, [msg("2026-03-08 10:00:00", 0, body)], [], salt="s")
+    text = rec["messages"][0]["text"]
+    for leak in ("Zorblat", "twitch.tv", "zorb.gg", "zorbcash", "Maple"):
+        assert leak not in text, leak
+    assert build_record(CLIENT, [msg("2026-03-08 10:00:00", 0, "its $45, call me later")], [], salt="s")["messages"][0]["text"] == "its $45, call me later"
+
+
+def test_quality_chat_is_paid_two_way_and_long_enough():
+    paid = dict(CLIENT, paid="60.00")
+    assert is_quality(build_record(paid, _long_chat(), [], salt="s"))
+    assert not is_quality(build_record(dict(CLIENT, paid="0"), _long_chat(), [], salt="s"))          # refunded or never paid
+    assert not is_quality(build_record(CLIENT, _long_chat(), [], salt="s"))                          # no payment known
+    assert not is_quality(build_record(paid, _long_chat(18, 2), [], salt="s"))                       # client hardly spoke
+    assert not is_quality(build_record(paid, _long_chat(5, 5), [], salt="s"))                        # too short
+
+
+def test_a_long_paid_chat_keeps_its_ending_where_the_sale_happens():
+    msgs = [msg("2026-03-08 %02d:%02d:00" % (i // 60, i % 60), i % 2, f"n{i}") for i in range(MAX_MESSAGES + 50)]
+    rec = build_record(dict(CLIENT, paid="60", items="Static Banner"), msgs, [], salt="s", max_messages=1000)
+    assert rec["messages"][-1]["text"] == f"n{MAX_MESSAGES + 49}" and not rec["truncated"]
+    assert rec["paid"] == 60.0 and rec["items"] == ["Static Banner"]

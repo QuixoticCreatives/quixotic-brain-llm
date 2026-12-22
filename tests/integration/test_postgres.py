@@ -155,6 +155,11 @@ def test_ops_stores_keys_jobs_logs_feedback_dashboard(stores):
     cases = stores["retrieval"].sales_search(emb.embed("this is too expensive"), emb.name, frozenset({sales}), 5)
     assert [c.outcome for c in cases] == ["closed"]
     assert stores["retrieval"].sales_search(emb.embed("x"), emb.name, frozenset(), 5) == []
+    for outcome in ("lost", "ghosted", None, "partly paid"):         # owner 2026-12-22: only chats of clients who paid are examples
+        ops.insert_sales_memory({"customer_message": "this is too expensive", "agent_response": f"reply {outcome}", "outcome": outcome},
+                                emb.embed("this is too expensive"), emb.name, sales)
+    found = stores["retrieval"].sales_search(emb.embed("this is too expensive"), emb.name, frozenset({sales}), 10)
+    assert {c.outcome for c in found} <= {"closed", "partly paid"} and "reply partly paid" in {c.agent_response for c in found}
 
     d = stores["analytics"].dashboard(None)
     assert d["knowledge_chunks"] >= 1 and d["published_documents"] >= 1 and d["questions_this_week"] >= 1     # PRD §7 Dashboard

@@ -41,6 +41,9 @@ def sparse_query(text: str) -> str:
     return " | ".join(sorted(words))
 
 
+PAID_OUTCOMES = ("closed", "partly paid")      # owner 2026-12-22: learn only from clients who paid; lost and silent chats are noise
+
+
 class RetrievalSQLStore:
     def __init__(self, pool, tenant_id: str) -> None:
         self.pool, self.tenant = pool, tenant_id
@@ -87,8 +90,9 @@ class RetrievalSQLStore:
                 "SELECT id, scenario, customer_message, agent_response, outcome, customer_objection, sales_stage, "
                 "1 - (embedding <=> %(emb)s) AS sim "
                 "FROM sales_memories WHERE tenant_id=%(t)s AND embedding_model=%(m)s AND department_id = ANY(%(d)s) "
-                "ORDER BY embedding <=> %(emb)s LIMIT %(n)s",
-                {"emb": Vector(list(embedding)), "t": self.tenant, "m": model, "d": list(department_ids), "n": limit}).fetchall()
+                "AND outcome = ANY(%(paid)s) ORDER BY embedding <=> %(emb)s LIMIT %(n)s",
+                {"emb": Vector(list(embedding)), "t": self.tenant, "m": model, "d": list(department_ids), "n": limit,
+                 "paid": list(PAID_OUTCOMES)}).fetchall()
         return [SalesCase(r["id"], r["scenario"], r["customer_message"], r["agent_response"], r["outcome"], float(r["sim"]),
                           r["customer_objection"], r["sales_stage"])
                 for r in rows]

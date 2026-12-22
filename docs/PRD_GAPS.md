@@ -152,6 +152,13 @@ Company General, HR, Sales - Fresh Seller, Sales - Upseller, Production, Marketi
 - Choices, not PRD: label lists in `labeler.py`; price keywords and "portfolio before price" in `outcomes.py`; `MAX_MESSAGES` 300; `COMMON_WORDS` 3,000; seller ranking minimum conversations.
 - Blocked: labelling needs a working model key **and** owner approval of the provider for customer chats (§8, §10, §11).
 
+**Learn only from clients who paid (owner request 2026-12-22; thresholds are my choice, ❓ owner may change them)**
+- Search: past-chat examples are limited to outcome `closed` or `partly paid` (`PAID_OUTCOMES`, `backend/database/retrieval_store.py`). Lost and silent chats stay in the table but are never shown to the model.
+- Export: `saleshub_export.py --paid-only` keeps a chat only if the first fresh order was not cancelled, the money received minus refunds is above zero, the chat history is complete, and it is a real conversation (at least 20 messages, at least 5 from the client).
+- Examples: `backend/sales_memory/paid_examples.py` keeps only moments that decide a sale (price, money worry, needs time, trust, idea, how to pay), at most 8 per chat, before the payment. Left out even though the client paid: fake scarcity, guilt, "usual price" discounts, promises of a delivery time, arguing after a no, and replies to a worried client that show no care. Amounts become [PRICE], so an old price is never reused.
+- Word rules pick the moments, not a model; some picks are weak and a manager should review the file before a live import (§15 "nothing auto-approved"). Not imported on the live site: needs the owner's OK and an approved AI provider (§11).
+- "partly paid" (older import) counts as paid because the client did send money; the owner may narrow it to `closed`.
+
 ### Client questions (owner 2026-12-22; not in the PRD)
 Owner request: know each client's style and needs, suggest two friendly questions, always give the reply first, treat every client equally.
 Code: `backend/client_memory/discovery.py`, `GET /v1/clients/{id}/guide`, `POST /v1/clients/{id}/answers`, `POST /v1/clients/{id}/answers/find`,

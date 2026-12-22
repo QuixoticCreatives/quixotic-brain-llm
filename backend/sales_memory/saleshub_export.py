@@ -6,7 +6,7 @@ The PRD has no section for importing Sales Hub data; scope, labels and limits ar
 after manager review, playbook notes.
 
 Runs ON the Sales Hub server (stdlib only, read-only SELECTs) so personal data is removed before anything leaves it:
-    sudo python3 saleshub_export.py --out /tmp/fresh_conversations.jsonl.gz
+    sudo python3 saleshub_export.py --out /tmp/fresh_conversations.jsonl.gz [--paid-only]
 `anonymize.py` must sit next to this file. Customers and sellers are not named in the output: the conversation id is a
 salted hash (salt discarded after the run) and sellers appear as `S<Sales Hub user id>`.
 """
@@ -30,12 +30,20 @@ except ImportError:                                  # running standalone on the
     from anonymize import Anonymizer  # type: ignore
 
 MAX_MESSAGES = 300                                   # implementation necessity: bounds outliers (one chat has 4,399)
+PAID_MAX_MESSAGES = 1500                             # paid set: keep the ending, that is where the sale happens
+MIN_MESSAGES, MIN_CUSTOMER_MESSAGES = 20, 5          # "quality" = a real two-way chat; owner-vetoable, docs/PRD_GAPS.md
 DEAD_STATUSES = ("Lost", "Blocked", "Unresponsive", "Skeptical of Scam")
 _TS = "%Y-%m-%d %H:%M:%S"
 _EXTRA = {
     r"(?i)\b(?:https?://)?(?:discord\.gg|discord(?:app)?\.com/invite)/\S+": "[INVITE]",
     r"(?i)\b(?:https?://)?discord(?:app)?\.com/users/\d+": "[USER]",
     r"(?<!\d)\d{17,20}(?!\d)": "[ID]",               # Discord snowflake ids
+    r"(?i)\b(?:https?://|www\.)\S+": "[LINK]",
+    r"(?i)\b[\w\-]+(?:\.[\w\-]+)*\.(?:com|gg|tv|net|org|io|me|link|co|art|live|xyz)\b(?:/\S*)?": "[LINK]",
+    r"\b([Mm]y name is|[Mm]y name's|[Nn]ame's|[Ii] am called)\s+\w+": r"\1 [USER]",
+    r"\b([Cc]all me)\s+[A-Z]\w+": r"\1 [USER]",
+    r"\$[A-Za-z]\w{2,}": "[USER]",                    # Cash App tags; "$45" stays
+    r"(?i)\b\d{1,5}\s+(?:\w+\s+){1,2}(?:street|road|avenue|lane|drive|blvd|boulevard)\b": "[ADDRESS]",
 }
 
 
@@ -101,7 +109,7 @@ class KnownNames:
 
 
 def build_record(client: dict, messages: list[dict], stages: list[dict], salt: str,
-                 known: Optional[KnownNames] = None) -> Optional[dict]:
+                 known: Optional[KnownNames] = None, max_messages: int = MAX_MESSAGES) -> Optional[dict]:
     """One anonymised conversation. `messages` must be ordered by time. Returns None when nothing is left."""
     if not messages:
         return None
@@ -111,8 +119,8 @@ def build_record(client: dict, messages: list[dict], stages: list[dict], salt: s
     kept = [m for m in messages if cut is None or _ts(m["sent_at"]) < cut]
     if not kept:
         return None
-    truncated = len(kept) > MAX_MESSAGES
-    kept = kept[:MAX_MESSAGES]
+    truncated = len(kept) > max_messages
+    kept = kept[:max_messages]
 
     authors = {m.get("author_name") for m in messages}
     anon = Anonymizer(extra_patterns={**_EXTRA, **_name_patterns(
@@ -151,10 +159,19 @@ def build_record(client: dict, messages: list[dict], stages: list[dict], salt: s
         "seller": f"S{seller}" if seller is not None else None,
         "sale_amount": float(client["amount"]) if won and client.get("amount") is not None else None,
         "days_to_close": (_ts(f"{sold_on} 00:00:00").date() - t0.date()).days if won else None,
+        "paid": float(client["paid"]) if client.get("paid") is not None else None,
+        "items": [i for i in (client.get("items") or "").split("|") if i],
         "truncated": truncated,
         "stages": out_stages,
         "messages": out_msgs,
     }
+
+
+def is_quality(rec: Optional[dict]) -> bool:
+    """Owner 2026-12-22: only clients who really paid, and only a real two-way chat from before the sale."""
+    msgs = (rec or {}).get("messages") or []
+    return bool(rec and rec["outcome"] == "won" and (rec.get("paid") or 0) > 0 and len(msgs) >= MIN_MESSAGES
+                and sum(m["r"] == "customer" for m in msgs) >= MIN_CUSTOMER_MESSAGES)
 
 
 # ---- server side: read-only queries ---------------------------------------------------------------------------
@@ -174,6 +191,22 @@ left join client_statuses s on s.id = c.client_status_id
 left join lost_reasons lr on lr.id = c.lost_reason_id
 where fo.client_id is not null or s.name in ({dead})
    or exists (select 1 from client_lost_episodes l where l.client_id = c.id)
+"""
+# paid = money received minus refunds on the first fresh order; the chat history must be complete
+_PAID_SQL = """
+with fo as (select * from (select o.id oid, o.client_id, o.sold_on, o.amount, o.seller_id,
+            (select sum(if(p.kind = 'refund', -abs(p.received_amount), p.received_amount)) from order_payments p
+              where p.order_id = o.id) paid,
+            row_number() over (partition by o.client_id order by o.sold_on, o.id) rn
+            from orders o where o.order_type='fresh' and o.cancelled_at is null) x where rn = 1 and paid > 0)
+select json_object('id', c.id, 'handle', c.handle, 'name_on_payment', c.name_on_payment, 'email', c.email,
+       'discord_id', c.discord_id, 'customer_code', c.customer_code, 'status', s.name, 'lost_reason', null,
+       'sold_on', fo.sold_on, 'amount', fo.amount, 'seller_id', fo.seller_id, 'paid', fo.paid,
+       'items', (select group_concat(i.name separator '|') from order_sale_item oi join sale_items i on i.id = oi.sale_item_id
+                 where oi.order_id = fo.oid))
+from fo join clients c on c.id = fo.client_id left join client_statuses s on s.id = c.client_status_id
+where exists (select 1 from client_chat_messages m where m.client_id = c.id and m.recorded_by_kind='fresh' and m.deleted_at is null)
+  and exists (select 1 from client_chat_threads t where t.client_id = c.id and t.history_complete_at is not null)
 """
 _MESSAGES_SQL = """
 select json_object('client_id', client_id, 'sent_at', sent_at, 'from_seller', from_seller, 'author_name', author_name,
@@ -221,9 +254,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", required=True)
     ap.add_argument("--database", default="saleshub")
+    ap.add_argument("--paid-only", action="store_true", help="only paid clients with a complete, real two-way chat")
     args = ap.parse_args(argv)
     dead = ",".join(f"'{s}'" for s in DEAD_STATUSES)
-    clients = _query(_CLIENTS_SQL.format(dead=dead), args.database)
+    clients = _query(_PAID_SQL if args.paid_only else _CLIENTS_SQL.format(dead=dead), args.database)
     msgs, stages = {}, {}
     for batch in _chunks(clients, 300):
         ids = ",".join(str(int(c["id"])) for c in batch)
@@ -238,7 +272,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     counts = Counter(known_names=len(known))
     with gzip.open(args.out, "wt", encoding="utf-8") as fh:
         for c in clients:
-            rec = build_record(c, msgs.get(c["id"], []), stages.get(c["id"], []), salt, known=known)
+            rec = build_record(c, msgs.get(c["id"], []), stages.get(c["id"], []), salt, known=known,
+                               max_messages=PAID_MAX_MESSAGES if args.paid_only else MAX_MESSAGES)
+            if args.paid_only and rec is not None and not is_quality(rec):
+                counts["skipped_not_quality"] += 1
+                continue
             if rec is None:
                 counts["skipped_no_messages"] += 1
                 continue
