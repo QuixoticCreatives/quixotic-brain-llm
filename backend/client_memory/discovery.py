@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-from .rules import _GUESSED_TRAIT, QUESTION_SOURCE as SOURCE_PREFIX, MemoryError_
+from .rules import _GUESSED_TRAIT, QUESTION_SOURCE as SOURCE_PREFIX, TYPE_LABEL, MemoryError_
 
 _CURRENT = ("confirmed", "observed")
 _INCOME = re.compile(r"\b(income|salary|wealthy|net worth|earn(?:s|ing|ed)?\s+(?:about |around |like |only )?[$€£]?\d)", re.I)
@@ -100,6 +100,8 @@ def answer_to_fact(question_id: str, option: Optional[str] = None, words: str = 
                 "source_type": "employee_note", "source_text": ""}
     if _INCOME.search(words) or (q.id == "budget" and _GUESSED_TRAIT.search(words)):
         raise MemoryError_("Please leave out what the client earns or can afford. Save only the answer itself, for example \"$60\".")
+    if TYPE_LABEL.search(words):
+        raise MemoryError_("Please leave out the personality type. Save only what they like or need, for example \"quiet evenings\".")
     source = {"source_type": "discord_message" if words else "employee_note", "source_text": words}
     if q.options:
         o = _option(q, option)

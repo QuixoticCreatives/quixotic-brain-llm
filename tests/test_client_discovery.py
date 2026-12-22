@@ -1,4 +1,5 @@
 """Get-to-know-you questions for a client (owner request 2026-12-22; docs/PRD_GAPS.md "Client questions")."""
+import itertools
 import re
 
 import pytest
@@ -136,3 +137,44 @@ def test_an_english_question_gets_an_english_explanation():
     p = build_user_prompt(AnswerContext(general_mode=True, user_language="english"), "what do i reply")
     assert "own words" in p and "in English" in p and "CLIENT's language" in p
     assert "in English" not in build_user_prompt(AnswerContext(general_mode=True, user_language="unknown"), "hola")
+
+
+# ---- MBTI quality check 2026-12-22 ----
+FACT = dict(category="other", value="", status="confirmed", source_type="employee_note", source_id="", source_text="note", order_ref=None)
+
+
+@pytest.mark.parametrize("statement", ["Client is INTJ", "MBTI: enfp", "an extravert", "type is INFP-T", "Myers-Briggs J", "He is a thinker type"])
+def test_a_personality_label_is_never_saved_as_a_fact(statement):
+    with pytest.raises(MemoryError_):
+        validate_memory(FACT | {"statement": statement})
+
+
+def test_ordinary_facts_near_those_words_are_still_saved():
+    for s in ("Wants a pose like The Thinker statue", "Likes a set plan and date", "Wants an intense logo", "Plays with a friend called Estelle"):
+        assert validate_memory(FACT | {"statement": s})
+
+
+@pytest.mark.parametrize("qid,option,words", [("time", None, "im an INFP so evenings"), ("recharge", "quiet", "quiet, im infj lol"), ("feel", None, "cozy, my mbti is isfp")])
+def test_a_type_inside_an_answer_is_left_out_with_a_clear_reason(qid, option, words):
+    with pytest.raises(MemoryError_, match="personality type"):
+        answer_to_fact(qid, option=option, words=words)
+
+
+def test_every_answer_combination_leans_correctly_and_leaks_no_label():
+    label = re.compile(r"\b[EI][NS][TF][JP]\b|mbti|myers|introver|extr[ao]ver", re.I)
+    style, seen = [q for q in QUESTIONS.values() if q.options], {}
+    for combo in itertools.product(*[[None, "declined", *(o.key for o in q.options)] for q in style]):
+        f = [answer_to_fact(q.id, declined=True) if c == "declined" else answer_to_fact(q.id, option=c) for q, c in zip(style, combo) if c]
+        g = build_guide(f)
+        want = {q.axis: next((o.letter for o in q.options if o.key == c), None) for q, c in zip(style, combo) if q.axis}
+        assert {x["axis"]: x["letter"] for x in g["lean"]} == want
+        assert not label.search(str(f) + prompt_facts(f) + " ".join(g["tips"]))
+        if all(want.values()):
+            seen.setdefault("".join(x["letter"] for x in g["lean"]), set()).add(tuple(t for t in g["tips"] if "one point" not in t and "full details" not in t))
+    assert len(seen) == 16 and all(len(t) == 1 for t in seen.values()) and len({next(iter(t)) for t in seen.values()}) == 16
+
+
+def test_the_model_points_to_the_leaning_hints_instead_of_naming_a_type():
+    f = facts(("recharge", "quiet", "quiet time"))
+    p = build_user_prompt(AnswerContext(general_mode=True, asker={"client": {"facts": prompt_facts(f), "tips": []}}), "what is his mbti")
+    assert "How they seem to lean" in p and "do not name a type" in p

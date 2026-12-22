@@ -17,7 +17,8 @@ SOURCE_TYPES = ("discord_message", "order", "payment", "employee_note")
 QUESTION_SOURCE = "question:"                   # source_id prefix of a get-to-know-you answer (discovery.py)
 SINGLE_VALUED = ("budget", "deadline")          # one current value per order; implementation choice, docs/PRD_GAPS.md
 _GUESSED_TRAIT = re.compile(r"\b(rich|poor|wealthy|broke|middle[- ]class|upper[- ]class|lower[- ]class|income|salary|afford\w*|"
-                            r"introvert\w*|extrovert\w*|personality|narcissis\w*|insecure)\b", re.I)
+                            r"introvert\w*|extr[ao]vert\w*|personality|narcissis\w*|insecure|(?:thinker|feeler|judger|perceiver)\s+type)\b", re.I)
+TYPE_LABEL = re.compile(r"\b(?:[EI][NS][TF][JP]|mbti|myers[- ]?briggs)\b", re.I)      # MBTI is only ever shown live, never stored (discovery.py)
 
 
 class MemoryError_(ValueError):
@@ -35,7 +36,8 @@ def validate_memory(m: dict) -> dict:
         raise MemoryError_(f"status must be one of {', '.join(STATUSES)}")
     if out.get("source_type") not in SOURCE_TYPES or not ((out.get("source_text") or "").strip() or (out.get("source_id") or "").strip()):
         raise MemoryError_("a source is required: source_type and the exact source text or source id")
-    if _GUESSED_TRAIT.search(f"{out['statement']} {out.get('value') or ''}"):
+    text = f"{out['statement']} {out.get('value') or ''}"
+    if _GUESSED_TRAIT.search(text) or TYPE_LABEL.search(text):
         raise MemoryError_("guessed income, class or personality is not stored")
     return out
 

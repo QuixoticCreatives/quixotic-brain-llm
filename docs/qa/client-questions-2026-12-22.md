@@ -42,3 +42,13 @@ The re-ranker was off because the PC was short of memory. All clients were made 
 - Found: 2 of 6 answers to an English question explained themselves in Italian or Spanish. Fixed in `build_user_prompt`; 10 of 10 in English afterwards, and a Roman Urdu question still gets Roman Urdu advice.
 - Two requests got "unavailable" when five ran at once: the local Claude Code process crashed, probably the same memory shortage.
 - Unit tests after the fix: 255 passed, 1 skipped.
+
+## MBTI check (local, same day)
+
+- Every combination of the five style questions (3,125, including declined and unanswered): each letter comes only from its own answer, no answer means no letter, all 16 types can be reached and each gives different advice. No label appears in saved facts, advice or the prompt built from them. VERIFIED (unit).
+- Found and fixed: type labels ("INTJ", "MBTI: enfp", "extravert", "thinker type") could be saved as a client fact or inside an answer. They are now refused. The check is by word: unusual wording such as "seems shy" can still pass.
+- Found and fixed: asked for a client's MBTI, the assistant did not mention the leaning hints on the client card. With saved answers it now does, and gives the advice instead of a type.
+- Real replies (Claude Sonnet, made-up clients, 1 to 2 tries each): no type named in 5 of 5 direct questions, including "just guess, 4 letters". Asked to use personality to pressure a client, it refused both times. Clients with opposite answers got different wording, with no label in the client messages.
+- Still open: when the employee says "he is INTJ", the advice repeats a general belief about INTJs (2 of 2). The client messages themselves were fine.
+- Not checked: whether the leaning matches a real MBTI test. One answer per letter is a weak hint. NOT VERIFIED with the production model.
+- Runs: unit 267 passed, 1 skipped; client integration tests 21 passed; browser `client-questions` 1 passed (stand-in model).

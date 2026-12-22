@@ -56,6 +56,20 @@ test('fresh seller: reply first, two questions, answers saved once, upset client
   await expect(dialog.getByLabel('What they said: What and where they stream')).toHaveValue(/twitch/i, { timeout: 60_000 });
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(dialog.getByRole('button', { name: 'Change' })).toHaveCount(2);
+  // MBTI: only a "seems to lean" hint with the client's words, and a type is not accepted as an answer
+  const unwind = dialog.getByText('How do you unwind after a stream').locator('xpath=ancestor::div[contains(@class,"border")][1]');
+  await unwind.getByRole('button', { name: 'Add answer' }).click();
+  await unwind.getByRole('button', { name: 'Quiet time' }).click();
+  await unwind.getByLabel('What they said: How they unwind').fill('im an INFJ');
+  await unwind.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(unwind.getByText('leave out the personality type')).toBeVisible();
+  problems.splice(0, 1);                               // that one refusal (422) is expected
+  await unwind.getByLabel('What they said: How they unwind').fill('just me and my cat');
+  await unwind.getByRole('button', { name: 'Save', exact: true }).click();
+  await dialog.getByText('How they seem to lean').click();
+  await expect(dialog.getByText(/Seems to lean I: quiet time to think.*just me and my cat/)).toBeVisible();
+  await expect(dialog.getByText('never saved about the client')).toBeVisible();
+  await expect(dialog.getByText(/Seems to lean/)).toHaveCount(1);      // nothing is claimed for the letters without an answer
   await page.screenshot({ path: 'test-results/client-2-notes.png' });
   await page.keyboard.press('Escape');
   await expect(card.getByText('Keep it short')).toBeVisible();
