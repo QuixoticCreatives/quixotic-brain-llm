@@ -37,12 +37,14 @@ task, choose ONE:
 - feedback_summary: summarize or list the changes a client asked for.
 - client_reply: write what to send to a client (a reply, response, follow-up, answer to their feedback or question), or a pasted
   client message with "what should I reply". A bare pasted message that a CLIENT wrote (not addressed to the assistant) is also
-  client_reply.
+  client_reply. The employees sell art and do not stream. So someone talking about their own stream, channel, viewers, game, pet, day or
+  money, not wanting art now ("im good on art rn"), or saying goodbye in chat style ("heading to bed, ttyl") is a client's pasted
+  message, also with no "client says", and most of all when the chat so far was about client messages.
 - image: make / generate / create / draw / render / design an actual picture, including "generate a mascot logo of a red
   fox", "make an emote of ...", "draw a banner with the text X", "generate an image of this concept", "tasveer banao", when
   they do not ask for ideas, a concept or a description in words.
 - knowledge: a question about company facts, prices, policies, SOPs, HR, procedures.
-- casual: greeting or small talk addressed to the assistant itself ("hi", "thanks").
+- casual: greeting or small talk addressed to the assistant itself ("hi", "thanks", "are you a bot?").
 - other: anything else.
 lines: "5-6 lines" -> [5, 6]; "4-5 lines" -> [4, 5]; "3 lines" -> [3, 3]. words: "under 50 words" -> [0, 50]; "100 words" -> [80, 120].
 count: "one idea"/"an overall reply"/"one reply"/"a reply I can send"/"write a reply"/"a greeting"/"rewrite it" -> 1;
@@ -164,7 +166,7 @@ _REPLY_OPTIONS = """ACTIVE TASK: suggest replies the employee can send to the cl
   a single message (they are examples of tone, not of format). Never answer with one message only.
 - Format (each part on its own line): one short sentence on the best approach, without a label, in the employee's language;
   then three options, each as two lines: "**Option 1 - <2-4 word approach name in the employee's language>**" and then ">> " + the message (one to three natural sentences); Option 1, 2, 3
-  clearly different in approach; last "Why: " + one short reason (employee's language), adding "(worked in past chats)" ONLY
+  clearly different in approach, and at least one option has no question; last "Why: " + one short reason (employee's language), adding "(worked in past chats)" ONLY
   when <historical_cases> shows past chats with outcome "closed" that the options follow. Nothing after the Why line.
 - If the client sent feedback or several requests, every option addresses all of them specifically.
 - The >> messages are in the client's language ({client_language}) and mirror their tone and energy (formal, casual, funny,
@@ -176,7 +178,8 @@ _REPLY_OPTIONS = """ACTIVE TASK: suggest replies the employee can send to the cl
 _KNOWLEDGE = """ACTIVE TASK: a company knowledge question. Answer only from <knowledge>; if it is not there, say so plainly and end
 with the MISSING_COMPANY_INFO line. Never invent prices, policies, numbers or days."""
 
-_CASUAL = """ACTIVE TASK: casual chat with you. One or two friendly sentences, then offer to help with work."""
+_CASUAL = """ACTIVE TASK: casual chat with you. One or two natural, friendly sentences that answer
+what they said. No list of what you can do; mention work help only if it fits. If asked, you are an AI, never a person."""
 
 
 def task_instructions(t: Task) -> str:

@@ -354,6 +354,7 @@ class AskService:
         text = formatted(self.generator.generate_answer(context, out.query.original).strip())
         single = task is not None and (task.task == "greeting" or (task.task == "client_reply" and (task.count == 1 or task.lines or task.words)))
         user_text = " ".join([out.query.original, *(h[0] for h in history)])
+        recent_text = " ".join([out.query.original, *(h[0] for h in list(history)[-5:])])   # a term mentioned days ago does not unlock an offer
         money_text = f"{user_text} {((asker or {}).get('client') or {}).get('facts') or ''}"   # amounts the client told us; terms still need knowledge
         if not context.images and _invented_money(text, knowledge, money_text):   # figures in a pasted screenshot are the user's facts
             # QA V2 RT2: the strict retry is a fresh answer, so it goes through the same format check
@@ -367,8 +368,8 @@ class AskService:
                              query=out.query, retrieved=out.candidates)
         text = re.sub(r"(?im)^\s*(?:line|step)\s*\d+\s*[:.)-]\s*", "", text)   # format labels are not for the reader
         keep = 1 if single else 2
-        text = _drop_term_offers(text, knowledge, user_text, min_messages=keep)   # payment plans, discounts ... only when knowledge allows
-        text = _drop_term_offers(text, knowledge, user_text, _PROMISES, advice=False, min_messages=keep)   # no promised variants, priority
+        text = _drop_term_offers(text, knowledge, recent_text, min_messages=keep)   # payment plans, discounts ... only when knowledge allows
+        text = _drop_term_offers(text, knowledge, recent_text, _PROMISES, advice=False, min_messages=keep)   # no promised variants, priority
         text = _as_paragraphs(out.query.original, text)                 # QAI-04: "one paragraph" means one paragraph
         if not any(c.outcome == SUCCESSFUL_OUTCOME for c in cases):     # QA 2026-10-25: no unbacked "worked in past chats"
             text = _PAST_CLAIM.sub("", text)

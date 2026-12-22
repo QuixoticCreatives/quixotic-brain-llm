@@ -152,11 +152,24 @@ Company General, HR, Sales - Fresh Seller, Sales - Upseller, Production, Marketi
 - Choices, not PRD: label lists in `labeler.py`; price keywords and "portfolio before price" in `outcomes.py`; `MAX_MESSAGES` 300; `COMMON_WORDS` 3,000; seller ranking minimum conversations.
 - Blocked: labelling needs a working model key **and** owner approval of the provider for customer chats (§8, §10, §11).
 
+**Chat memory of 7 days (owner request 2026-12-22; not in the PRD; replaces "about 1,000 words" of 2026-10-21)**
+- Each chat re-reads its own messages from the last 7 days (`_history`, `backend/api/v1/ask.py`), with the age of older messages. Chats never share memory; only their owner can use them (§6 FR-CHAT-09).
+- Limits are my choice, ❓ owner may change them: 8,000 words in full, then 4,000 more words of what the user typed (answers left out). After 7 days the last ~1,000 words still count, so an old chat can be continued.
+- Nothing is deleted after 7 days: this is what the AI re-reads, not a retention period (§10 retention still ❓). Facts and prices still come only from current approved knowledge, never from an old answer.
+- Pasted images are not remembered for 7 days (nothing is stored).
+
+**Friend-first conversation (owner prompt text 2026-12-22; not in the PRD)**
+- The owner's rules are `CONVERSATION_STYLE` in `backend/generation/prompt.py`, used in every answer mode; `CLIENT_VOICE` holds the details for client messages (a "no" or a goodbye is accepted without a pitch, at most one question, never use sad news to sell).
+- Two readings are mine: "understand personality" means adapting to how someone talks, never naming a type (`docs/MBTI_POLICY.md`); "never pretend to be human" means Quixotic AI says it is an AI, and a client who asks gets an honest answer that AI helps write the messages.
+- Style never overrides prices, approved knowledge, office-only scope or a requested length or format.
+- The task router now treats a streamer's own words ("im good on art rn", "heading to bed, ttyl") as a client's message (`tasks.py`).
+
 **Learn only from clients who paid (owner request 2026-12-22; thresholds are my choice, ❓ owner may change them)**
 - Search: past-chat examples are limited to outcome `closed` or `partly paid` (`PAID_OUTCOMES`, `backend/database/retrieval_store.py`). Lost and silent chats stay in the table but are never shown to the model.
 - Export: `saleshub_export.py --paid-only` keeps a chat only if the first fresh order was not cancelled, the money received minus refunds is above zero, the chat history is complete, and it is a real conversation (at least 20 messages, at least 5 from the client).
 - Examples: `backend/sales_memory/paid_examples.py` keeps only moments that decide a sale (price, money worry, needs time, trust, idea, how to pay), at most 8 per chat, before the payment. Left out even though the client paid: fake scarcity, guilt, "usual price" discounts, promises of a delivery time, arguing after a no, and replies to a worried client that show no care. Amounts become [PRICE], so an old price is never reused.
 - Word rules pick the moments, not a model; some picks are weak and a manager should review the file before a live import (§15 "nothing auto-approved"). Not imported on the live site: needs the owner's OK and an approved AI provider (§11).
+- Fresh Seller first (owner 2026-12-22 "i want fresh seller data in this"): `QB_SALES_HISTORY_DEPARTMENT=Sales - Fresh Seller` makes that department's chats the only sales examples for anyone who may see it (admins were getting a mix with Upseller chats). Upsellers without that department keep their own examples; a department picked in the chat wins.
 - "partly paid" (older import) counts as paid because the client did send money; the owner may narrow it to `closed`.
 
 ### Client questions (owner 2026-12-22; not in the PRD)

@@ -118,6 +118,9 @@ class Settings(BaseSettings):
     # Owner decision (2026-10-17): past sales chats are OFF — answers come only from approved knowledge (PRD §1, §7, §8).
     # While False, no past chat is retrieved in any mode and `sales_history_min_similarity` has no effect.
     sales_history_enabled: bool = False
+    # Owner 2026-12-22 "i want fresh seller data in this": whoever may see this department's past chats gets its chats as the sales
+    # examples, not mixed with other departments'. Never widens access. Unset = every department the user may see.
+    sales_history_department: Optional[str] = None
     # Owner 2026-10-21: a "what should I reply to the client?" question with no policy and no matching past chat gets careful,
     # labelled advice that follows the selling boundaries (never prices/discounts/deadlines). False = PRD §6 FR-CHAT-04 reply.
     general_guidance: bool = False

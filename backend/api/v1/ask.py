@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 import time
+from datetime import datetime, timezone
 from typing import Literal, Optional
 from uuid import UUID
 
@@ -93,12 +94,19 @@ def _remember(svc, caller, conversation_id, question, mode, department_id, assis
     return conversation_id
 
 
-CHAT_MEMORY_WORDS = 1000          # owner 2026-10-21: "remember ~1000 words within each chat"
+CHAT_MEMORY_DAYS = 7              # owner 2026-12-22: "each chat have its own memory for 7 days so that it can understand everything"
+CHAT_MEMORY_WORDS = 8000          # implementation necessity: bounds cost and speed; questions + answers kept in full (docs/PRD_GAPS.md)
+USER_MEMORY_WORDS = 4000          # beyond that only the user's own words (the facts about the client) are kept
+OLD_CHAT_WORDS = 1000             # owner 2026-10-21: "remember ~1000 words within each chat"; still true after 7 days
 
 
-def _history(svc, caller, conversation_id, words: int = CHAT_MEMORY_WORDS) -> list[tuple[str, str]]:
-    """The latest (question, answer) pairs of THIS user's chat that fit in about `words` words, oldest first, so the assistant
-    understands the whole situation (owner 2026-10-21). The newest pair is always kept."""
+def _age_days(at) -> int:
+    return max(0, (datetime.now(timezone.utc) - at).days) if at is not None else 0
+
+
+def _history(svc, caller, conversation_id) -> list[tuple]:
+    """(question, answer, rating, age in days) of THIS user's chat, oldest first, so the assistant understands the whole situation:
+    everything from the last CHAT_MEMORY_DAYS within the size limits above. The newest pair is always kept."""
     store = getattr(svc, "conversations", None)
     if conversation_id is None or caller.key is not None or store is None:
         return []
@@ -107,18 +115,24 @@ def _history(svc, caller, conversation_id, words: int = CHAT_MEMORY_WORDS) -> li
     for m in (conv or {}).get("messages", []):
         c = m["content"]
         if m["role"] == "user":
-            pending = c.get("text")
+            pending, at = c.get("text"), m.get("created_at")
         elif pending:
             answered = c.get("kind") == "ask" and c.get("answer") and c.get("answer") != NOT_FOUND_TEXT   # not the fixed refusal
-            pairs.append([pending, c["answer"] if answered else "", c.get("query_id") if answered else None])
+            pairs.append([pending, c["answer"] if answered else "", c.get("query_id") if answered else None, _age_days(at)])
             pending = None
-    kept, used = [], 0
+    kept, used, short = [], 0, False
     for p in reversed(pairs):
-        n = len(p[0].split()) + len((p[1] or "").split())
-        if kept and used + n > words:
+        asked, n = len(p[0].split()), len(p[0].split()) + len((p[1] or "").split())
+        recent = p[3] < CHAT_MEMORY_DAYS
+        if not kept or (not short and used + n <= (CHAT_MEMORY_WORDS if recent else OLD_CHAT_WORDS)):
+            kept.append(p)
+            used += n
+        elif recent and used + asked <= CHAT_MEMORY_WORDS + USER_MEMORY_WORDS:
+            short = True
+            kept.append([p[0], "", None, p[3]])
+            used += asked
+        else:
             break
-        kept.append(p)
-        used += n
     pairs = kept[::-1]
     ratings = {}
     if getattr(svc.settings, "feedback_learning", False) and hasattr(svc.ops, "helpful_by_query"):
@@ -127,7 +141,7 @@ def _history(svc, caller, conversation_id, words: int = CHAT_MEMORY_WORDS) -> li
         except Exception:
             ratings = {}
     mark = lambda qid: None if not qid else ("helpful" if ratings.get(UUID(qid)) is True else "not helpful" if ratings.get(UUID(qid)) is False else None)
-    return [(q, a, mark(qid)) for q, a, qid in pairs]
+    return [(q, a, mark(qid), days) for q, a, qid, days in pairs]
 
 
 def _asker(svc, caller):
@@ -183,6 +197,13 @@ def _scope(svc: Services, caller: Caller, department: Optional[str]):
     return scope, requested
 
 
+def _sales_departments(svc, scope: frozenset, requested: Optional[UUID]) -> frozenset:
+    """Whose past chats are the examples (settings.sales_history_department); a picked department wins and access is never widened."""
+    name = getattr(svc.settings, "sales_history_department", None)
+    d = svc.users.department_by_name(name) if name and requested is None else None
+    return frozenset({d["id"]}) if d and d["id"] in scope else scope
+
+
 def _log(svc, caller, requested, mode, res, answer, started, gap_id=None):
     extra = {"gap_id": gap_id} if gap_id else {}
     return svc.ops.log_query(**extra,
@@ -217,7 +238,7 @@ def ask(body: AskRequest, caller: Caller = Depends(api_caller("ask")), svc: Serv
     recheck = (lambda ids: store.still_eligible(list(ids), scope, levels)) if hasattr(store, "still_eligible") else None
     try:
         res = svc.ask.ask(body.question, scope, include_sales_history=body.mode == "sales_coach",
-                          sales_department_ids=scope, levels=levels,
+                          sales_department_ids=_sales_departments(svc, scope, requested), levels=levels,
                           history=_history(svc, caller, body.conversation_id), asker=asker, preferences=prefs, recheck=recheck,
                           web_search=body.web_search, images=body.images, images_earlier=body.images_earlier)
     except RuntimeError as e:                    # e.g. no answer-model API key configured yet
