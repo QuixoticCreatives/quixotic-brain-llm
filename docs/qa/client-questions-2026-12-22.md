@@ -52,3 +52,14 @@ The re-ranker was off because the PC was short of memory. All clients were made 
 - Still open: when the employee says "he is INTJ", the advice repeats a general belief about INTJs (2 of 2). The client messages themselves were fine.
 - Not checked: whether the leaning matches a real MBTI test. One answer per letter is a weak hint. NOT VERIFIED with the production model.
 - Runs: unit 267 passed, 1 skipped; client integration tests 21 passed; browser `client-questions` 1 passed (stand-in model).
+
+## Client voice and MBTI policy (local, same day)
+
+Real replies from Claude Sonnet to made-up messages; re-ranker off. NOT VERIFIED with the production model.
+
+- Same 9 messages before and after the first version of the voice (27 client messages each): words per sentence 13.3 -> 10.5, estimated school grade 5.0 -> 3.0, words of three or more syllables 6.9% -> 4.5%.
+- The first version had no "magic" touch, so the rule was made firmer. One example was then copied word for word and was replaced. In the last run 3 of 3 new-client answers had the touch and the late and scam-fear answers did not. Not every message has it.
+- The final wording was run on 5 messages (15 client messages: 10.5 words per sentence, grade 2.9). Formal, slang, goodbye, price and grief were read on earlier versions only.
+- "He is INTJ" in English and Roman Urdu, one try each: no belief about INTJs, one message asks what the client prefers.
+- The local app crashed once while the search model was loading and two requests ran; the PC was short of memory.
+- Unit tests: 279 passed, 1 skipped, then `test_client_discovery.py` again after the last wording change: 49 passed. Integration and browser tests were not rerun for this change.

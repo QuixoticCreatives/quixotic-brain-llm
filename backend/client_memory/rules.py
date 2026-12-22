@@ -19,6 +19,12 @@ SINGLE_VALUED = ("budget", "deadline")          # one current value per order; i
 _GUESSED_TRAIT = re.compile(r"\b(rich|poor|wealthy|broke|middle[- ]class|upper[- ]class|lower[- ]class|income|salary|afford\w*|"
                             r"introvert\w*|extr[ao]vert\w*|personality|narcissis\w*|insecure|(?:thinker|feeler|judger|perceiver)\s+type)\b", re.I)
 TYPE_LABEL = re.compile(r"\b(?:[EI][NS][TF][JP]|mbti|myers[- ]?briggs)\b", re.I)      # MBTI is only ever shown live, never stored (discovery.py)
+_TYPE_TALK = re.compile(r"\b(?:(?:intro|extro|extra)vert\w*|personality types?|(?:thinker|feeler|judger|perceiver) type)\b", re.I)
+
+
+def mentions_type(text: str) -> bool:
+    """The text talks about someone's MBTI or personality type (docs/MBTI_POLICY.md)."""
+    return bool(TYPE_LABEL.search(text or "") or _TYPE_TALK.search(text or ""))
 
 
 class MemoryError_(ValueError):

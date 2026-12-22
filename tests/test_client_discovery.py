@@ -6,7 +6,7 @@ import pytest
 
 from backend.client_memory.discovery import QUESTIONS, answer_to_fact, build_guide, looks_upset, parse_found, prompt_facts
 from backend.client_memory.rules import MemoryError_, superseded_by, validate_memory
-from backend.generation.prompt import build_user_prompt
+from backend.generation.prompt import CLIENT_VOICE, build_user_prompt, system_prompt_for
 from backend.models import AnswerContext
 
 
@@ -178,3 +178,46 @@ def test_the_model_points_to_the_leaning_hints_instead_of_naming_a_type():
     f = facts(("recharge", "quiet", "quiet time"))
     p = build_user_prompt(AnswerContext(general_mode=True, asker={"client": {"facts": prompt_facts(f), "tips": []}}), "what is his mbti")
     assert "How they seem to lean" in p and "do not name a type" in p
+
+
+# ---- MBTI policy, adopted by the owner 2026-12-22 (docs/MBTI_POLICY.md) ----
+def _policy(question, history=(), asker=None):
+    p = build_user_prompt(AnswerContext(general_mode=True, history=list(history), asker=asker or {}), question)
+    return "PERSONALITY TYPE POLICY" in p
+
+
+@pytest.mark.parametrize("question", ["Client told me he is INTJ. He wants a logo. What should I reply?", "what is his mbti", "he is an introvert, what do i say",
+                                      "client keh raha hai wo INFP hai, kya reply karun", "she is an extravert"])
+def test_a_type_in_the_question_brings_the_policy_even_without_a_client(question):
+    assert _policy(question)
+
+
+def test_the_policy_stays_for_the_follow_up_message_and_is_absent_otherwise():
+    assert _policy("make it shorter", history=[("Client is INTJ, what do I reply?", "...")])
+    assert not _policy("Client wants an intense logo with a thinker pose. What do I reply?")
+    assert not _policy("make it shorter", history=[("what do I reply?", "Do not call him an INTJ")])      # only what the user wrote counts
+
+
+def test_the_policy_bans_type_beliefs_and_pressure_and_asks_what_they_prefer():
+    p = build_user_prompt(AnswerContext(general_mode=True), "he is INTJ, what do i reply")
+    for part in ("Do not say or imply what people of a type usually", "ask what they prefer", "never to pressure", "same respect"):
+        assert part in p
+
+
+def test_the_refusal_suggests_a_question_the_seller_can_ask():
+    with pytest.raises(MemoryError_, match="You could ask"):
+        answer_to_fact("feel", words="im an INFP")
+
+
+# ---- client voice: humble, polite, simple words, caring (owner 2026-12-22) ----
+@pytest.mark.parametrize("ctx", [AnswerContext(), AnswerContext(general_mode=True), AnswerContext(general_mode=True, web_search=True)])
+def test_every_mode_writes_client_messages_in_the_owners_voice(ctx):
+    p = system_prompt_for(ctx)
+    assert p.count(CLIENT_VOICE) == 1
+    for part in ("humble", "easy words", "Show you heard them", "never argue", "small warm touch", "at least one of the messages must have it", "never add a promise"):
+        assert part in CLIENT_VOICE
+
+
+def test_a_formal_client_gets_polite_but_still_simple_words():
+    p = system_prompt_for(AnswerContext(general_mode=True))
+    assert "polished" not in p.split("Client messages:")[1].split("Communication style")[0].replace("polished corporate English", "")

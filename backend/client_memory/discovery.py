@@ -101,7 +101,7 @@ def answer_to_fact(question_id: str, option: Optional[str] = None, words: str = 
     if _INCOME.search(words) or (q.id == "budget" and _GUESSED_TRAIT.search(words)):
         raise MemoryError_("Please leave out what the client earns or can afford. Save only the answer itself, for example \"$60\".")
     if TYPE_LABEL.search(words):
-        raise MemoryError_("Please leave out the personality type. Save only what they like or need, for example \"quiet evenings\".")
+        raise MemoryError_("Please leave out the personality type and save what they prefer. You could ask: \"How do you like us to work with you?\"")
     source = {"source_type": "discord_message" if words else "employee_note", "source_text": words}
     if q.options:
         o = _option(q, option)
