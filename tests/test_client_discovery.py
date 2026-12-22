@@ -129,3 +129,10 @@ def test_found_answers_need_a_real_question_and_a_real_quote():
 ```"""
     assert [(f["question_id"], f["option"]) for f in parse_found(raw, chat)] == [("detail", "short"), ("stream", None)]
     assert parse_found("sorry, no", chat) == [] and parse_found("[broken", chat) == [] and parse_found("[1, {]", chat) == []
+
+
+def test_an_english_question_gets_an_english_explanation():
+    """Real-model run 2026-12-22: 2 of 6 answers to an English question explained themselves in Italian or Spanish."""
+    p = build_user_prompt(AnswerContext(general_mode=True, user_language="english"), "what do i reply")
+    assert "own words" in p and "in English" in p and "CLIENT's language" in p
+    assert "in English" not in build_user_prompt(AnswerContext(general_mode=True, user_language="unknown"), "hola")

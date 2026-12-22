@@ -371,6 +371,9 @@ def build_user_prompt(context: AnswerContext, question: str) -> str:
                 "urdu": "Urdu script", "mixed": "a mix of English and Roman Urdu - reply in the same mix, in English letters"}
         if context.user_language in lang:
             parts.append(f"The user wrote in {lang[context.user_language]}. Client messages (>>) use the CLIENT's language (English if the client wrote English).")
+        elif context.user_language == "english":      # real-model run 2026-12-22: the "Why" line sometimes came out in Italian or Spanish
+            parts.append("The user wrote in English: write your own words (the advice and the Why line) in English. Client messages (>>) use the "
+                         "CLIENT's language. If the user asks for another language, follow that.")
     elif not context.sales_cases:
         parts.append("Note: no historical sales conversations were retrieved. Do not claim anything worked in past conversations.")
     elif not context.knowledge:                          # rule 14 gate, placed next to the question where it is followed

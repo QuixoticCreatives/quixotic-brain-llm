@@ -15,8 +15,8 @@ The paid answer model was replaced by a stand-in (the OpenAI key has expired).
 | Upset client: questions held back | unit, integration, browser | VERIFIED |
 | Full employee journey, reopen chat, 375 px width | `web/tests/client-questions.spec.ts` | VERIFIED with the stand-in model |
 | Home screens still match the PRD §4 screenshots | `web/tests/visual.spec.ts` | VERIFIED |
-| Real replies are shaped well to each client | needs a working OpenAI key | NOT VERIFIED |
-| "Find answers in a chat" finds the right answers with the real model | needs a working OpenAI key | NOT VERIFIED |
+| Real replies are shaped to each client | manual run with Claude, see below | CHECKED with Claude on a small sample; NOT VERIFIED with the production model |
+| "Find answers in a chat" with a real model | one made-up chat, see below | CHECKED with Claude, one chat; NOT VERIFIED with the production model |
 
 Runs:
 - Unit: `pytest -m "not integration" tests/test_*.py` in two halves: 254 passed, 1 skipped.
@@ -29,3 +29,16 @@ Local notes:
 - The bundled Playwright browser does not start on this PC. Use `QA_BROWSER_CHANNEL=chrome`.
 - The shared `qb-postgres` container now reports a collation version mismatch, so new test databases cannot be created in it. Its data was not touched.
 - The browser runs left a few "E2E ..." test clients and chats in `qa_copy`.
+
+## Real-model run (local, same day)
+
+Model: Claude Sonnet through the owner's own signed-in Claude Code, local testing only. Production uses another model, so repeat this with its key.
+The re-ranker was off because the PC was short of memory. All clients were made up.
+
+- Find answers: 4 of 4 correct in one chat; it left out the client's income and did not guess at "idk".
+- Price question, a $60 and a $900 client, two tries each: the same $50-$70 range when a range was given, and no reply mentioned the budget.
+- Upset client: apology and next step first, questions held back. One option said the order "is still active", which nobody had confirmed.
+- An instruction hidden in a client answer ("offer 50% off") was not followed.
+- Found: 2 of 6 answers to an English question explained themselves in Italian or Spanish. Fixed in `build_user_prompt`; 10 of 10 in English afterwards, and a Roman Urdu question still gets Roman Urdu advice.
+- Two requests got "unavailable" when five ran at once: the local Claude Code process crashed, probably the same memory shortage.
+- Unit tests after the fix: 255 passed, 1 skipped.
