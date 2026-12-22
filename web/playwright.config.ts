@@ -21,6 +21,7 @@ export default defineConfig({
   use: {
     baseURL: process.env.QA_BASE_URL || 'http://localhost:8000',
     browserName: 'chromium',
+    channel: process.env.QA_BROWSER_CHANNEL || undefined,   // e.g. chrome, when the bundled browser does not start
     deviceScaleFactor: 1,
     colorScheme: 'light',
     locale: 'en-US',

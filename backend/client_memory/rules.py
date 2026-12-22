@@ -14,6 +14,7 @@ from typing import Iterable, Optional
 CATEGORIES = ("art_preference", "platform", "game", "communication", "budget", "deadline", "commitment", "objection", "other")
 STATUSES = ("confirmed", "observed", "tentative", "unknown", "disputed")
 SOURCE_TYPES = ("discord_message", "order", "payment", "employee_note")
+QUESTION_SOURCE = "question:"                   # source_id prefix of a get-to-know-you answer (discovery.py)
 SINGLE_VALUED = ("budget", "deadline")          # one current value per order; implementation choice, docs/PRD_GAPS.md
 _GUESSED_TRAIT = re.compile(r"\b(rich|poor|wealthy|broke|middle[- ]class|upper[- ]class|lower[- ]class|income|salary|afford\w*|"
                             r"introvert\w*|extrovert\w*|personality|narcissis\w*|insecure)\b", re.I)
@@ -46,14 +47,19 @@ def _live(m: dict, now: datetime) -> bool:
 
 def superseded_by(new: dict, existing: Iterable[dict]) -> list:
     """Ids of the current memories the new one replaces."""
+    answers = new.get("source_id") or ""
+    if answers.startswith(QUESTION_SOURCE):          # a get-to-know-you answer (or "rather not say") replaces the earlier answer to it
+        same = [m["id"] for m in existing if m.get("source_id") == answers and not m.get("deleted_at") and not m.get("superseded_by")]
+    else:
+        same = []
     if new.get("status") not in ("confirmed", "observed"):
-        return []
+        return same if new.get("status") == "unknown" else []
     named = new.get("supersedes_memory_id")
     out = []
     for m in existing:
         if m.get("deleted_at") or m.get("superseded_by"):
             continue
-        if named and m["id"] == named:
+        if (named and m["id"] == named) or m["id"] in same:
             out.append(m["id"])
         elif new["category"] in SINGLE_VALUED and m["category"] == new["category"] and m.get("order_ref") == new.get("order_ref"):
             out.append(m["id"])

@@ -354,10 +354,11 @@ class AskService:
         text = formatted(self.generator.generate_answer(context, out.query.original).strip())
         single = task is not None and (task.task == "greeting" or (task.task == "client_reply" and (task.count == 1 or task.lines or task.words)))
         user_text = " ".join([out.query.original, *(h[0] for h in history)])
-        if not context.images and _invented_money(text, knowledge, user_text):   # figures in a pasted screenshot are the user's facts
+        money_text = f"{user_text} {((asker or {}).get('client') or {}).get('facts') or ''}"   # amounts the client told us; terms still need knowledge
+        if not context.images and _invented_money(text, knowledge, money_text):   # figures in a pasted screenshot are the user's facts
             # QA V2 RT2: the strict retry is a fresh answer, so it goes through the same format check
             text = formatted(self.generator.generate_answer(context, out.query.original + STRICT_RETRY_NOTE).strip())
-            if _invented_money(text, knowledge, user_text):
+            if _invented_money(text, knowledge, money_text):
                 text = f"{SAFE_MISSING}\n{MISSING_COMPANY_INFO}"
         if text.lstrip().upper().startswith("CREATE_IMAGE"):        # owner 2026-11-14: image creation removed
             return self._images_off(out, task)

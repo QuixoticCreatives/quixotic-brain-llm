@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import re
 
+from ..client_memory.discovery import FIND_PROMPT
 from ..models import AnswerContext
 from .tasks import CLASSIFY_PROMPT, Task, build_classify_input, parse_task
 from .prompt import (INTERPRET_PROMPT, SYSTEM_PROMPT, system_prompt_for, TRANSLATE_PROMPT, build_interpret_input, build_translate_input,
-                     build_user_prompt)
+                     build_user_prompt, neutralize)
 
 
 # Bug review 2026-11-24 (implementation necessity, docs/PRD_GAPS.md): a provider that hangs must not hold a request
@@ -37,6 +38,11 @@ class _Interprets:
         """Owner 2026-10-26 (quality fixes V2): name the task and the explicit constraints of the latest message."""
         return parse_task(self._complete(CLASSIFY_PROMPT, build_classify_input(question, history, has_images), 1500,
                                          **self._classify_kwargs))
+
+
+    def find_answers(self, chat: str) -> str:
+        """Owner 2026-12-22: propose which client questions a pasted chat already answers. The raw JSON is checked by parse_found."""
+        return self._complete(FIND_PROMPT, f"<conversation>\n{neutralize(chat)}\n</conversation>", 2000, **self._classify_kwargs)
 
 
 class GeminiGenerator(_Interprets):

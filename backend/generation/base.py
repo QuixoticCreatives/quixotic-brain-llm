@@ -72,6 +72,16 @@ class LazyGenerator:
             log.exception("task classification failed; answering without routing")
             return None
 
+    def find_answers(self, chat: str) -> str:
+        """Owner 2026-12-22 (client questions). Errors become a clear message; provider details stay in the log."""
+        try:
+            if self._inner is None:
+                self._inner = self._factory()
+            return self._inner.find_answers(chat)
+        except Exception as exc:
+            log.exception("finding answers in a chat failed")
+            raise RuntimeError("The assistant cannot read the chat right now. You can still fill in the answers yourself.") from exc
+
     def translate_for_client(self, text: str, target: str = "English", slang: bool = False) -> str:
         """Owner-approved addition (docs/PRD_GAPS.md §0). Errors become a clear message; provider details stay in the log."""
         if self._inner is None:

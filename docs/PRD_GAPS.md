@@ -152,6 +152,20 @@ Company General, HR, Sales - Fresh Seller, Sales - Upseller, Production, Marketi
 - Choices, not PRD: label lists in `labeler.py`; price keywords and "portfolio before price" in `outcomes.py`; `MAX_MESSAGES` 300; `COMMON_WORDS` 3,000; seller ranking minimum conversations.
 - Blocked: labelling needs a working model key **and** owner approval of the provider for customer chats (§8, §10, §11).
 
+### Client questions (owner 2026-12-22; not in the PRD)
+Owner request: know each client's style and needs, suggest two friendly questions, always give the reply first, treat every client equally.
+Code: `backend/client_memory/discovery.py`, `GET /v1/clients/{id}/guide`, `POST /v1/clients/{id}/answers`, `POST /v1/clients/{id}/answers/find`,
+optional `client_id` on `/v1/ask`, `web/src/components/ClientGuide.tsx`. Test evidence: `docs/qa/client-questions-2026-12-22.md`. Choices made here (owner-vetoable):
+- **Question bank**: 5 style and 7 need questions, wording and order in `discovery.py`. Two are suggested at a time (one of each while both kinds are open). An answered or declined question is never suggested again.
+- **No MBTI label is stored.** The four letters are worked out on request from single answers and shown only as "seems to lean", with the client's words. Employees see plain advice. One answer per letter is a weak signal, so it is a hint, not a test result.
+- **No income or wealth.** The budget question asks what feels comfortable; answers that mention earnings or what someone can afford are refused with a reason. It is a word check, so an unusual wording can pass. The model is told: same respect, prices, quality and effort for every budget.
+- **Answers reuse migration 017** (`source_id` = `question:<id>`); no new migration. A new answer to the same question replaces the old one; history stays.
+- **Upset client**: a word list (English, Roman Urdu, two Urdu words) holds the questions back. A miss or false alarm only changes when questions are shown.
+- **Find answers in a chat**: the employee pastes it, the model proposes, code drops any quote that is not in the text, the employee saves each one. The pasted text (max 12,000 characters, implementation limit) is not stored. It goes to the configured answer provider, like questions do.
+- **What the model gets**: the client's facts and the plain advice, not the client's name or id. An amount the client told us may appear in a reply; discounts, refunds and other terms still need approved knowledge.
+- **Chat history** stores only the client id, so a deleted fact leaves no copy in the chat record (the written answer itself may still mention it).
+- PRD silent: whether clients are told that these notes are kept, and how long to keep them. Owner decision needed before going live.
+
 ## 4. Implementation necessities (veto)
 `argon2-cffi`; sessions with SHA-256-hashed 32-byte tokens; `pyotp`+`segno`; Fernet (`cryptography`); SHA-256 API keys; `psycopg` 3 plain SQL + `migrations/*.sql` runner; pgvector `vector(1024)` HNSW cosine (model change = migration + re-index); `sentence-transformers`; `pypdf`, `python-docx`; `boto3`; CPU-only PyTorch; synchronous endpoints; `tenant_id` on business tables; `jobs` table; Caddy HTTPS; Redis queue (60 s socket timeout, blocking wait capped below it; worker loop retries after 5 s on errors); model micro-batch wait bounded by optional `QB_MODEL_QUEUE_TIMEOUT_SECONDS` → 503 + Retry-After 5, abandoned work dropped (❓ owner: value; unset = no limit); `scripts/obsidian_local.py` local contributor repos + Obsidian Git settings (`autoSaveInterval` 2, `autoPullInterval` 5); Obsidian reconcile interval 300 s; `scripts/qa_up.py` QA instance on :8010 against a DB copy; local dev: `scripts/dev_up.py` strips `.env` trailing comments, `.env.example` is a working local template, `requirements-dev.txt` has `moto[server]`; `pillow` (in `requirements-images.txt`, own Docker layer) for image post-processing.
 

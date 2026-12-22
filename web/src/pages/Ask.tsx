@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, session } from '../api';
 import { Icon } from '../icons';
+import { GuideCard, openClientPicker } from '../components/ClientGuide';
 import { Mascot } from '../components/Mascot';
 import { go, replaceRoute, useApp, useRoute } from '../state';
 import { Banner, can, copyWithToast, Loading, openDrawer, openModal, toast, useAction } from '../ui';
-import type { Msg, Source } from '../types';
+import type { ClientGuide, ClientRef, Msg, Source } from '../types';
 
 /* PRD §4.1 home screen + §6 chat. Suggestion cards submit example questions; they are never hard-coded answers (FR-CHAT-03). */
 const SUGGESTIONS: [string, string, string][] = [
@@ -71,22 +72,33 @@ export function Ask({ resetKey }: { resetKey: number }) {
   const [files, setFiles] = useState<string[]>([]);              // owner 2026-10-24: pasted images for the next message
   // QA 2026-10-25: follow-ups keep seeing the chat's last image (pasted or created) for a few messages; never stored on the server
   const [earlier, setEarlier] = useState<{ images: string[]; left: number } | null>(null);
+  const [client, setClient] = useState<ClientRef | null>(null);     // owner 2026-12-22: the client this chat is about
+  const started = useRef<string | null>(null);                        // the chat started on this screen: already shown, so not loaded again
+  const openChat = useRef(route.chat); openChat.current = route.chat;
   const [busy, setBusy] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
   const threadEnd = useRef<HTMLDivElement>(null);
 
   useEffect(() => { // open a saved chat, or start fresh on "New chat"
     setEarlier(null);
-    if (!route.chat) { setThread([]); setConvId(null); return; }
-    if (route.chat === convId) return;
+    if (!route.chat) { setThread([]); setConvId(null); setClient(null); return; }
+    if (route.chat === convId || route.chat === started.current) { started.current = null; return; }
+    setClient(null);
     setLoadingChat(true);
     api(`/v1/chats/${route.chat}`).then(conv => {
       setThread(conv.messages.map((m: any) => m.role === 'user' ? { role: 'user', text: m.content.text } : fromStored(m.content)));
       setConvId(conv.id); setMode('general');
       const dep = conv.department_id && app.departments.find(d => d.id === conv.department_id); setScope(dep ? dep.name : null);
+      const about = [...conv.messages].reverse().find((m: any) => m.content.client_id)?.content.client_id;   // the chat keeps only the id; facts are read fresh
+      if (about) api<ClientGuide>(`/v1/clients/${about}/guide`).then(g => { if (g.client && openChat.current === conv.id) { setClient(g.client); showGuide(g); } })
+        .catch(() => {});                          // a client this person can no longer see: the chat still opens
     }).catch(e => { toast(e.status === 404 ? 'That chat no longer exists.' : e.message); go('ask'); })
       .finally(() => setLoadingChat(false));
   }, [route.chat, resetKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* The card under the newest answer always shows what is known now. */
+  const showGuide = (g: ClientGuide) => setThread(t => t.map((m, k) => (k === t.length - 1 && 'kind' in m && m.kind === 'ask' ? { ...m, guide: g } : m)));
+  const pickClient = (c: ClientRef) => { setClient(c); api<ClientGuide>(`/v1/clients/${c.id}/guide`).then(showGuide).catch(e => toast(e.message)); };
 
   useEffect(() => { threadEnd.current?.scrollIntoView({ block: 'end' }); }, [thread]);
 
@@ -111,22 +123,22 @@ export function Ask({ resetKey }: { resetKey: number }) {
         const r = await api('/v1/search', { method: 'POST', body });
         msg = { role: 'ai', kind: 'search', question: q, results: r.results }; saved(r);
       } else {
-        const r = await api('/v1/ask', { method: 'POST', body: { ...body, mode: 'general', web_search: web, images: imgs.length ? imgs : reuse, images_earlier: !imgs.length && reuse.length > 0 } });
-        msg = { role: 'ai', kind: 'ask', question: q, query_id: r.query_id, answer: r.answer, confidence: r.confidence, sources: r.sources || [], web_sources: r.web_sources || [], found: !r.actions, gap_id: r.gap_id }; saved(r);
+        const r = await api('/v1/ask', { method: 'POST', body: { ...body, client_id: client?.id, mode: 'general', web_search: web, images: imgs.length ? imgs : reuse, images_earlier: !imgs.length && reuse.length > 0 } });
+        msg = { role: 'ai', kind: 'ask', question: q, query_id: r.query_id, answer: r.answer, confidence: r.confidence, sources: r.sources || [], web_sources: r.web_sources || [], found: !r.actions, gap_id: r.gap_id, guide: r.client_guide }; saved(r);
       }
     } catch (e) { msg = { role: 'ai', error: (e as Error).message, question: q }; }
     setThread(t => [...t.slice(0, -1), msg]); setBusy(false);
   };
   const saved = (r: { conversation_id?: string }) => {
     if (!r.conversation_id) return;
-    if (!convId) { setConvId(r.conversation_id); replaceRoute('chat/' + r.conversation_id); }
+    if (!convId) { setConvId(r.conversation_id); started.current = r.conversation_id; replaceRoute('chat/' + r.conversation_id); }
     app.reloadChats();
   };
   const update = (i: number, patch: Partial<Msg>) => setThread(t => t.map((m, k) => (k === i ? ({ ...m, ...patch } as Msg) : m)));
   const retry = (i: number, question: string) => { setThread(t => t.slice(0, i - 1)); setTimeout(() => submit(question)); };
 
   const composer = (compact: boolean) => (
-    <Composer compact={compact} busy={busy} mode={mode} setMode={setMode} target={target} setTarget={setTarget} web={web} setWeb={setWeb} files={files} setFiles={setFiles} earlier={earlier} clearEarlier={() => setEarlier(null)} scope={scope} setScope={setScope} onSend={submit} />
+    <Composer client={client} pickClient={pickClient} clearClient={() => setClient(null)} compact={compact} busy={busy} mode={mode} setMode={setMode} target={target} setTarget={setTarget} web={web} setWeb={setWeb} files={files} setFiles={setFiles} earlier={earlier} clearEarlier={() => setEarlier(null)} scope={scope} setScope={setScope} onSend={submit} />
   );
 
   if (loadingChat) return <Loading />;
@@ -177,8 +189,8 @@ export function Ask({ resetKey }: { resetKey: number }) {
     <div className="hero-glow relative flex-1 flex flex-col">
       <div className="relative z-[1] flex-1 flex flex-col max-w-[780px] w-full mx-auto px-5">
         <div className="flex-1 flex flex-col gap-[26px] pt-14 pb-6">
-          {thread.map((m, i) => <Message key={i} m={m} i={i} last={i === thread.length - 1} update={update} retry={retry} submit={submit} />)}
-          <div ref={threadEnd} />
+          {thread.map((m, i) => <Message key={i} m={m} i={i} last={i === thread.length - 1} pickClient={pickClient} showGuide={showGuide} update={update} retry={retry} submit={submit} />)}
+          <div ref={threadEnd} className="scroll-mb-[230px]" />{/* the message box covers the bottom of the page */}
         </div>
         <div className="sticky bottom-0 pt-2 pb-5 bg-gradient-to-b from-transparent to-canvas to-30%">
           {composer(true)}
@@ -198,8 +210,8 @@ function Waves() {
 }
 
 /* PRD §4.1 composer: + · Web Search · Company Knowledge on the left; microphone · send on the right. */
-function Composer({ compact, busy, mode, setMode, target, setTarget, web, setWeb, files, setFiles, earlier, clearEarlier, scope, setScope, onSend }: {
-  compact: boolean; busy: boolean; mode: string; setMode: (m: string) => void; target: string; setTarget: (t: string) => void; web: boolean; setWeb: (w: boolean) => void; files: string[]; setFiles: (f: string[]) => void; earlier: { images: string[]; left: number } | null; clearEarlier: () => void; scope: string | null; setScope: (s: string | null) => void; onSend: (q: string) => void;
+function Composer({ client, pickClient, clearClient, compact, busy, mode, setMode, target, setTarget, web, setWeb, files, setFiles, earlier, clearEarlier, scope, setScope, onSend }: {
+  client: ClientRef | null; pickClient: (c: ClientRef) => void; clearClient: () => void; compact: boolean; busy: boolean; mode: string; setMode: (m: string) => void; target: string; setTarget: (t: string) => void; web: boolean; setWeb: (w: boolean) => void; files: string[]; setFiles: (f: string[]) => void; earlier: { images: string[]; left: number } | null; clearEarlier: () => void; scope: string | null; setScope: (s: string | null) => void; onSend: (q: string) => void;
 }) {
   const app = useApp();
   const [text, setText] = useState(''); const [pop, setPop] = useState<'mode' | 'scope' | null>(null);
@@ -269,6 +281,9 @@ function Composer({ compact, busy, mode, setMode, target, setTarget, web, setWeb
             </div>))}
         </div>
       )}
+      {client && mode !== 'search' && mode !== 'translate' && (
+        <div className="flex items-center gap-1.5 mb-1.5 px-2 text-[13px] text-ink-2"><Icon name="users" size={15} className="text-orange" />About <b className="max-w-[220px] truncate">{client.name}</b>
+          <button className="px-1.5 rounded-full hover:bg-canvas" aria-label="Stop using this client" title="Not about this client" onClick={clearClient}>✕</button></div>)}
       <textarea id="q" ref={ta} rows={compact ? 1 : 2} aria-label="Your question"
         placeholder={mode === 'translate' ? (target === AUTO_TARGET ? 'Write English or Roman Urdu text to translate…' : `Write the text to translate into ${target}…`) : 'Ask anything about work, or paste an image (Ctrl+V)…'}
         className={`w-full border-0 outline-none resize-none bg-transparent px-2 py-1.5 text-base leading-normal placeholder:text-muted max-h-[200px] ${compact ? 'min-h-11' : 'min-h-14'}`}
@@ -309,6 +324,10 @@ function Composer({ compact, busy, mode, setMode, target, setTarget, web, setWeb
                 <span>{m[1]}<small>{m[2]}</small></span>{mode === m[0] && <Icon name="tick" size={16} className="ml-auto text-orange" />}
               </button>
             ))}
+            <div className="ph">About</div>
+            <button onClick={() => { setPop(null); if (mode !== 'general') setMode('general'); openClientPicker(app.departments, pickClient); }}>
+              <Icon name="users" size={16} /><span>{client ? 'Change client' : 'Choose a client'}<small>Replies shaped to what they told us</small></span>
+            </button>
           </div>
         )}
         {pop === 'scope' && (
@@ -432,7 +451,7 @@ function zoom(src: string) {
   ));
 }
 
-function Message({ m, i, last = false, update, retry, submit }: { m: Msg; i: number; last?: boolean; update: (i: number, p: any) => void; retry: (i: number, q: string) => void; submit: (q: string, mode?: string) => void }) {
+function Message({ m, i, last = false, pickClient, showGuide, update, retry, submit }: { m: Msg; i: number; last?: boolean; pickClient: (c: ClientRef) => void; showGuide: (g: ClientGuide) => void; update: (i: number, p: any) => void; retry: (i: number, q: string) => void; submit: (q: string, mode?: string) => void }) {
   const app = useApp();
   if (m.role === 'user') return (
     <div className="msg-u">
@@ -518,6 +537,7 @@ function Message({ m, i, last = false, update, retry, submit }: { m: Msg; i: num
         </div>
       )}
     </>)}
+    {last && m.guide && <GuideCard key={m.guide.client?.id || 'none'} guide={m.guide} onClient={pickClient} onChange={showGuide} />}
   </>);
 }
 

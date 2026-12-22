@@ -10,12 +10,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
+from ...client_memory.discovery import build_guide, looks_upset, prompt_facts
 from ...permissions.access import PermissionDenied, resolve_department_scope
 from ...permissions.roles import P, can
 from ...retrieval.ask import NOT_FOUND_TEXT
 from ..deps import Caller, ai_budget, api_caller, get_services, resolve_caller
 from ..services import Services
 from .auth import clean_preferences, learned_hints
+from .clients import _scope as client_scope, _store as client_store
 from .gaps import record_gap
 from .system import answers_paused
 
@@ -58,6 +60,7 @@ class AskRequest(_Question):
     conversation_id: Optional[UUID] = None   # continue a saved chat; omit to start a new one (signed-in users only)
     web_search: bool = False                 # owner 2026-10-24: the user switched Web Search on for this question
     images: list[str] = Field(default_factory=list, max_length=4)   # owner 2026-10-24: pasted images as data URLs
+    client_id: Optional[UUID] = None         # owner 2026-12-22: the client this is about (docs/PRD_GAPS.md "Client questions")
     # QA 2026-10-25: follow-ups keep the picture. The browser resends the chat's last image(s) (nothing is stored on the server)
     # and marks them as shared earlier, so "what about the second line?" or "make it blue" still sees the image.
     images_earlier: bool = False
@@ -142,6 +145,22 @@ def _asker(svc, caller):
     return {"role": p.role.value, "departments": sorted(names[d] for d in p.department_ids if d in names)}, prefs
 
 
+def _client(svc, caller, client_id, scope, question):
+    """The chosen client's facts for the model and the guide for the employee. Same department rule as /v1/clients."""
+    if client_id is None:
+        return None, None
+    departments = client_scope(caller.principal) if caller.key is None else set(scope)
+    store = client_store(svc)
+    try:
+        client, facts = store.get_client(client_id, departments), store.current(client_id, departments)
+    except PermissionDenied:
+        raise HTTPException(404, "client not found") from None
+    guide = build_guide(facts, hold=looks_upset(question))
+    # The client's name and id are not sent to the model: it only needs what they told us.
+    return ({"facts": prompt_facts(facts), "tips": guide["tips"]},
+            {"client": {"id": str(client["id"]), "name": client["display_name"]}, **guide})
+
+
 def _check_chat(svc, caller, conversation_id) -> None:
     """Refuse a foreign chat id before doing any work."""
     store = getattr(svc, "conversations", None)
@@ -188,7 +207,10 @@ def ask(body: AskRequest, caller: Caller = Depends(api_caller("ask")), svc: Serv
     scope, requested = _scope(svc, caller, body.department)
     _check_chat(svc, caller, body.conversation_id)
     started = time.monotonic()
+    client_facts, guide = _client(svc, caller, body.client_id, scope, body.question)
     asker, prefs = _asker(svc, caller)
+    if client_facts:
+        asker = {**(asker or {}), "client": client_facts}
     levels = svc.settings.levels_for(caller.principal.role.value)
     store = getattr(svc.search, "store", None)
     # PRD §8: re-check publication and permissions of every cited version right before the answer is returned
@@ -219,9 +241,14 @@ def ask(body: AskRequest, caller: Caller = Depends(api_caller("ask")), svc: Serv
         out["gap_id"] = str(gap_id)
     stored_q = body.question + (f"\n[{len(body.images)} image(s) attached]" if body.images else "")   # images are not stored
     cid = _remember(svc, caller, body.conversation_id, stored_q, body.mode, requested,
-                    {"kind": "ask", "mode": body.mode, "question": body.question, **out})
+                    {"kind": "ask", "mode": body.mode, "question": body.question, **out,
+                     **({"client_id": str(body.client_id)} if body.client_id else {})})   # only the id: facts can be deleted, chats keep no copy
     if cid is not None:
         out["conversation_id"] = str(cid)
+    if guide is None and res.task == "client_reply" and getattr(svc, "clients", None) is not None:
+        guide = {"client": None, **build_guide([], hold=looks_upset(body.question))}      # no client chosen yet
+    if guide is not None:
+        out["client_guide"] = guide
     return out
 
 
