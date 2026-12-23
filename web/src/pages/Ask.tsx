@@ -75,30 +75,35 @@ export function Ask({ resetKey }: { resetKey: number }) {
   const [client, setClient] = useState<ClientRef | null>(null);     // owner 2026-12-22: the client this chat is about
   const started = useRef<string | null>(null);                        // the chat started on this screen: already shown, so not loaded again
   const openChat = useRef(route.chat); openChat.current = route.chat;
+  // Owner 2026-12-23: each chat is its own. `view` changes whenever another chat (or "New chat") is opened, so an answer that arrives
+  // late is never shown in, or saved to, the chat that is open now; it stays in the chat where it was asked.
+  const view = useRef(0);
+  const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
   const threadEnd = useRef<HTMLDivElement>(null);
 
   useEffect(() => { // open a saved chat, or start fresh on "New chat"
     setEarlier(null);
-    if (!route.chat) { setThread([]); setConvId(null); setClient(null); return; }
-    if (route.chat === convId || route.chat === started.current) { started.current = null; return; }
-    setClient(null);
-    setLoadingChat(true);
+    if (route.chat && (route.chat === convId || route.chat === started.current)) { started.current = null; return; }
+    const mine = ++view.current;
+    started.current = null; setThread([]); setConvId(null); setClient(null); setBusy(false); setLoadingChat(!!route.chat);
+    if (!route.chat) return;
     api(`/v1/chats/${route.chat}`).then(conv => {
+      if (view.current !== mine) return;                 // another chat was opened while this one was loading
       setThread(conv.messages.map((m: any) => m.role === 'user' ? { role: 'user', text: m.content.text } : fromStored(m.content)));
       setConvId(conv.id); setMode('general');
       const dep = conv.department_id && app.departments.find(d => d.id === conv.department_id); setScope(dep ? dep.name : null);
       const about = [...conv.messages].reverse().find((m: any) => m.content.client_id)?.content.client_id;   // the chat keeps only the id; facts are read fresh
       if (about) api<ClientGuide>(`/v1/clients/${about}/guide`).then(g => { if (g.client && openChat.current === conv.id) { setClient(g.client); showGuide(g); } })
         .catch(() => {});                          // a client this person can no longer see: the chat still opens
-    }).catch(e => { toast(e.status === 404 ? 'That chat no longer exists.' : e.message); go('ask'); })
-      .finally(() => setLoadingChat(false));
-  }, [route.chat, resetKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    }).catch(e => { if (view.current !== mine) return; toast(e.status === 404 ? 'That chat no longer exists.' : e.message); go('ask'); })
+      .finally(() => { if (view.current === mine) setLoadingChat(false); });
+  }, [route.chat, resetKey, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* The card under the newest answer always shows what is known now. */
   const showGuide = (g: ClientGuide) => setThread(t => t.map((m, k) => (k === t.length - 1 && 'kind' in m && m.kind === 'ask' ? { ...m, guide: g } : m)));
-  const pickClient = (c: ClientRef) => { setClient(c); api<ClientGuide>(`/v1/clients/${c.id}/guide`).then(showGuide).catch(e => toast(e.message)); };
+  const pickClient = (c: ClientRef) => { const mine = view.current; setClient(c); api<ClientGuide>(`/v1/clients/${c.id}/guide`).then(g => { if (view.current === mine) showGuide(g); }).catch(e => toast(e.message)); };
 
   useEffect(() => { threadEnd.current?.scrollIntoView({ block: 'end' }); }, [thread]);
 
@@ -115,22 +120,29 @@ export function Ask({ resetKey }: { resetKey: number }) {
     setThread(t => [...t, { role: 'user', text: text.trim(), images: imgs }, { role: 'ai', loading: true, note }]);
     const body = { question: q, department: scope || undefined, conversation_id: convId || undefined };
     let msg: Msg;
+    const mine = view.current;
     try {
       if (m2 === 'translate') {                     // not saved to chat history: client messages stay private
         const r = await api('/v1/translate', { method: 'POST', body: { text: q, target } });
         msg = { role: 'ai', kind: 'translate', question: q, english: r.english, target: r.target, source: r.source };
       } else if (m2 === 'search') {
         const r = await api('/v1/search', { method: 'POST', body });
-        msg = { role: 'ai', kind: 'search', question: q, results: r.results }; saved(r);
+        msg = { role: 'ai', kind: 'search', question: q, results: r.results }; saved(r, mine);
       } else {
         const r = await api('/v1/ask', { method: 'POST', body: { ...body, client_id: client?.id, mode: 'general', web_search: web, images: imgs.length ? imgs : reuse, images_earlier: !imgs.length && reuse.length > 0 } });
-        msg = { role: 'ai', kind: 'ask', question: q, query_id: r.query_id, answer: r.answer, confidence: r.confidence, sources: r.sources || [], web_sources: r.web_sources || [], found: !r.actions, gap_id: r.gap_id, guide: r.client_guide }; saved(r);
+        msg = { role: 'ai', kind: 'ask', question: q, query_id: r.query_id, answer: r.answer, confidence: r.confidence, sources: r.sources || [], web_sources: r.web_sources || [], found: !r.actions, gap_id: r.gap_id, guide: r.client_guide }; saved(r, mine);
       }
     } catch (e) { msg = { role: 'ai', error: (e as Error).message, question: q }; }
+    if (view.current !== mine) return;                     // they are in another chat now
     setThread(t => [...t.slice(0, -1), msg]); setBusy(false);
   };
-  const saved = (r: { conversation_id?: string }) => {
+  const saved = (r: { conversation_id?: string }, mine: number) => {
     if (!r.conversation_id) return;
+    if (view.current !== mine) {                           // answered after they moved on: only that chat, if open again, shows it
+      if (openChat.current === r.conversation_id) { setConvId(null); setReload(n => n + 1); }
+      app.reloadChats();
+      return;
+    }
     if (!convId) { setConvId(r.conversation_id); started.current = r.conversation_id; replaceRoute('chat/' + r.conversation_id); }
     app.reloadChats();
   };
