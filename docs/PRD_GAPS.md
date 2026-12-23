@@ -205,7 +205,7 @@ optional `client_id` on `/v1/ask`, `web/src/components/ClientGuide.tsx`. Test ev
 A button in the Quixotic Seller extension -> Sales Hub ("the Portal") -> `POST /v1/portal/assist`. Off unless `QB_PORTAL_ASSIST_ENABLED=true`.
 
 Accepted by the owner in the design (§6.4):
-- **G1** Sales examples the Portal learned arrive without a review in Maqsad (PRD §3/§9 say every knowledge change is reviewed). They are examples only, never policy, and only these buttons read them; the normal chat does not.
+- **G1** Sales examples the Portal learned arrive without a review in Maqsad (PRD §3/§9 say every knowledge change is reviewed). They are examples only, never policy, and only these buttons read them; the normal chat does not. **Replaced 2026-12-23: they now wait for a manager's approval (next section).**
 - **G2** They are kept until the Portal removes them by `source_id`; no expiry.
 - **G3** The Portal's group picks the department: fresh = "Sales - Fresh Seller", upsell = "Sales - Upseller". A missing department answers 503.
 - **G4** Examples are on for these buttons whatever `QB_SALES_HISTORY_ENABLED` says.
@@ -216,6 +216,21 @@ Choices of ours, for veto:
 - Limits: 400 chat lines of 1,000 characters, newest 8,000 words used; 50 nearest examples ranked. Ranking numbers always come from the Portal, no default here.
 - Every reply to copy is dropped if it has a link, a mention, or a price / percentage / time not in approved passages. Promises in words (discount, refund, free, payment plan, "ready tomorrow") are always dropped, even if a policy allows them; the note to the seller can still say so. If none is left, one "let me check with my team" reply is given. A word filter cannot catch every phrasing: the seller reads before sending.
 - Nothing of the chat, question or answer is stored; the query log and audit keep task, group and counts.
+
+### Top sellers first, reviewed examples only (owner 2026-12-23; not in the PRD)
+Owner request: rank sellers by results, not total sales, and show their replies first; a sales manager reviews examples before they go live;
+approve the AI company; try it with 3 to 5 sellers for two weeks (`docs/SELLER_TRIAL.md`). Choices of ours, for veto:
+- **Seller result** = share of ended chats that were paid, divided by the best seller's share (1 = best). Ended = paid, fully refunded (counts as
+  not paid), or lost. Open chats do not count. A lost chat belongs to the user who captured most of its seller messages. `seller_scores()` in `saleshub_export.py`.
+- ❓ **Minimum chats** for a score: `--min-seller-chats`, no default; the owner decides. Below it the seller is "unknown" and sits in the middle (0.5).
+- ❓ **Weight**: `QB_SALES_SELLER_WEIGHT`, unset = not counted; `.env.example` suggests 0.3. How alike the situation is still matters most.
+- **Private**: only the number is stored with an example, never the seller's name or id.
+- **Review**: `sales_memories.review_status`; only `approved` is ever searched, in the chat and in the seller buttons. Reviewers: a department's
+  reviewers for their own department; Knowledge Admin, System Admin and Founder/CEO for all. Page: Approvals > Sales examples. Decisions are audited.
+- New words from the Portal wait for review again; a new seller result alone does not.
+- ❓ Imports stored before migration 020 stay in use (approved, no reviewer named) so live answers do not change overnight; a manager can reject them.
+- The Portal does not send `seller_score` yet, so its examples count as "unknown" until Sales Hub is changed. Release Maqsad first: an older one refuses the field.
+- ❓ **AI company for client chats** (PRD §11): still not named by the owner; the seller buttons stay off.
 
 ## 4. Implementation necessities (veto)
 `argon2-cffi`; sessions with SHA-256-hashed 32-byte tokens; `pyotp`+`segno`; Fernet (`cryptography`); SHA-256 API keys; `psycopg` 3 plain SQL + `migrations/*.sql` runner; pgvector `vector(1024)` HNSW cosine (model change = migration + re-index); `sentence-transformers`; `pypdf`, `python-docx`; `boto3`; CPU-only PyTorch; synchronous endpoints; `tenant_id` on business tables; `jobs` table; Caddy HTTPS; Redis queue (60 s socket timeout, blocking wait capped below it; worker loop retries after 5 s on errors); model micro-batch wait bounded by optional `QB_MODEL_QUEUE_TIMEOUT_SECONDS` → 503 + Retry-After 5, abandoned work dropped (❓ owner: value; unset = no limit); `scripts/obsidian_local.py` local contributor repos + Obsidian Git settings (`autoSaveInterval` 2, `autoPullInterval` 5); Obsidian reconcile interval 300 s; `scripts/qa_up.py` QA instance on :8010 against a DB copy; local dev: `scripts/dev_up.py` strips `.env` trailing comments, `.env.example` is a working local template, `requirements-dev.txt` has `moto[server]`; `pillow` (in `requirements-images.txt`, own Docker layer) for image post-processing.

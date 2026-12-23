@@ -6,7 +6,7 @@ The PRD has no section for importing Sales Hub data; scope, labels and limits ar
 after manager review, playbook notes.
 
 Runs ON the Sales Hub server (stdlib only, read-only SELECTs) so personal data is removed before anything leaves it:
-    sudo python3 saleshub_export.py --out /tmp/fresh_conversations.jsonl.gz [--paid-only]
+    sudo python3 saleshub_export.py --out /tmp/fresh_conversations.jsonl.gz [--paid-only] [--min-seller-chats N]
 `anonymize.py` must sit next to this file. Customers and sellers are not named in the output: the conversation id is a
 salted hash (salt discarded after the run) and sellers appear as `S<Sales Hub user id>`.
 """
@@ -109,7 +109,8 @@ class KnownNames:
 
 
 def build_record(client: dict, messages: list[dict], stages: list[dict], salt: str,
-                 known: Optional[KnownNames] = None, max_messages: int = MAX_MESSAGES) -> Optional[dict]:
+                 known: Optional[KnownNames] = None, max_messages: int = MAX_MESSAGES,
+                 scores: Optional[dict] = None) -> Optional[dict]:
     """One anonymised conversation. `messages` must be ordered by time. Returns None when nothing is left."""
     if not messages:
         return None
@@ -157,6 +158,7 @@ def build_record(client: dict, messages: list[dict], stages: list[dict], salt: s
         "status": client.get("status"),
         "lost_reason": None if won else client.get("lost_reason"),
         "seller": f"S{seller}" if seller is not None else None,
+        "seller_score": (scores or {}).get(seller),
         "sale_amount": float(client["amount"]) if won and client.get("amount") is not None else None,
         "days_to_close": (_ts(f"{sold_on} 00:00:00").date() - t0.date()).days if won else None,
         "paid": float(client["paid"]) if client.get("paid") is not None else None,
@@ -165,6 +167,24 @@ def build_record(client: dict, messages: list[dict], stages: list[dict], salt: s
         "stages": out_stages,
         "messages": out_msgs,
     }
+
+
+def seller_scores(ended: list[dict], writers: dict, min_chats: int) -> dict:
+    """Owner 2026-12-23: good seller = the share of ended chats that were paid, not total sales. Best seller = 1, half that share = 0.5.
+    `ended`: {id, seller_id, paid, dead}; `writers`: client id -> {user id: messages written}. A chat still open counts for nobody;
+    a sale that was refunded in full counts as not paid. Sellers with fewer than `min_chats` ended chats get no score."""
+    total, paid = Counter(), Counter()
+    for c in ended:
+        got = c.get("paid") is not None and float(c["paid"]) > 0
+        if not got and not c.get("dead") and c.get("paid") is None:
+            continue
+        seller = c.get("seller_id") or max(writers.get(c["id"], {}).items(), key=lambda kv: kv[1], default=(None, 0))[0]
+        if seller is not None:
+            total[seller] += 1
+            paid[seller] += got
+    share = {s: paid[s] / n for s, n in total.items() if n >= min_chats}
+    best = max(share.values(), default=0)
+    return {s: round(v / best, 3) if best else 0.0 for s, v in share.items()}
 
 
 def is_quality(rec: Optional[dict]) -> bool:
@@ -207,6 +227,25 @@ select json_object('id', c.id, 'handle', c.handle, 'name_on_payment', c.name_on_
 from fo join clients c on c.id = fo.client_id left join client_statuses s on s.id = c.client_status_id
 where exists (select 1 from client_chat_messages m where m.client_id = c.id and m.recorded_by_kind='fresh' and m.deleted_at is null)
   and exists (select 1 from client_chat_threads t where t.client_id = c.id and t.history_complete_at is not null)
+"""
+# every fresh chat with its result, for seller_scores(); same meaning of "paid" and "lost" as the two queries above
+_ENDED_SQL = """
+with fo as (select * from (select o.client_id, o.seller_id,
+            (select sum(if(p.kind = 'refund', -abs(p.received_amount), p.received_amount)) from order_payments p
+              where p.order_id = o.id) paid,
+            row_number() over (partition by o.client_id order by o.sold_on, o.id) rn
+            from orders o where o.order_type='fresh' and o.cancelled_at is null) x where rn = 1)
+select json_object('id', c.id, 'seller_id', fo.seller_id, 'paid', fo.paid,
+       'dead', if(s.name in ({dead}) or exists (select 1 from client_lost_episodes l where l.client_id = c.id), 1, 0))
+from clients c
+join (select distinct client_id from client_chat_messages where recorded_by_kind='fresh' and deleted_at is null) cm
+  on cm.client_id = c.id
+left join fo on fo.client_id = c.id left join client_statuses s on s.id = c.client_status_id
+"""
+_WRITERS_SQL = """
+select json_object('c', client_id, 'u', captured_by_user_id, 'n', count(*)) from client_chat_messages
+where recorded_by_kind='fresh' and deleted_at is null and from_seller = 1 and captured_by_user_id is not null
+group by client_id, captured_by_user_id
 """
 _MESSAGES_SQL = """
 select json_object('client_id', client_id, 'sent_at', sent_at, 'from_seller', from_seller, 'author_name', author_name,
@@ -255,9 +294,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--database", default="saleshub")
     ap.add_argument("--paid-only", action="store_true", help="only paid clients with a complete, real two-way chat")
+    ap.add_argument("--min-seller-chats", type=int, help="score sellers with at least this many ended chats (no default: the owner decides)")
     args = ap.parse_args(argv)
     dead = ",".join(f"'{s}'" for s in DEAD_STATUSES)
     clients = _query(_PAID_SQL if args.paid_only else _CLIENTS_SQL.format(dead=dead), args.database)
+    scores: dict = {}
+    if args.min_seller_chats is not None:
+        writers: dict = {}
+        for w in _query(_WRITERS_SQL, args.database):
+            writers.setdefault(w["c"], {})[w["u"]] = w["n"]
+        scores = seller_scores(_query(_ENDED_SQL.format(dead=dead), args.database), writers, args.min_seller_chats)
+    else:
+        print("sellers are not scored: give --min-seller-chats", file=sys.stderr)
     msgs, stages = {}, {}
     for batch in _chunks(clients, 300):
         ids = ",".join(str(int(c["id"])) for c in batch)
@@ -269,11 +317,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     known = KnownNames([r["n"] for r in _query(_NAMES_SQL, args.database)],
                        common_words=common_words(msgs, COMMON_WORDS))
     salt = secrets.token_hex(16)                       # never written anywhere: ids cannot be linked back
-    counts = Counter(known_names=len(known))
+    counts = Counter(known_names=len(known), scored_sellers=len(scores))
     with gzip.open(args.out, "wt", encoding="utf-8") as fh:
         for c in clients:
             rec = build_record(c, msgs.get(c["id"], []), stages.get(c["id"], []), salt, known=known,
-                               max_messages=PAID_MAX_MESSAGES if args.paid_only else MAX_MESSAGES)
+                               max_messages=PAID_MAX_MESSAGES if args.paid_only else MAX_MESSAGES, scores=scores)
             if args.paid_only and rec is not None and not is_quality(rec):
                 counts["skipped_not_quality"] += 1
                 continue

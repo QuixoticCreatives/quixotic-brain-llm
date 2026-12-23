@@ -117,7 +117,8 @@ def assist(service, *, button: str, department_id: UUID, levels: frozenset[str],
     cases = []
     if button != "greeting" and found.embedding is not None:
         near = search.store.portal_search(found.embedding, search.embedder.name, scope, kinds, CANDIDATES)
-        cases = rank_examples(near, now or datetime.now(timezone.utc), knobs["half_life_days"], knobs["so_far_weight"], knobs["min_similarity"], knobs["top_k"])
+        cases = rank_examples(near, now or datetime.now(timezone.utc), knobs["half_life_days"], knobs["so_far_weight"], knobs["min_similarity"], knobs["top_k"],
+                              service.settings.sales_seller_weight)
     if language == "roman_urdu":
         asked += " Write your answer in Roman Urdu."
     found.query = search.language.process(asked)                 # the seller's request, not the client's words, is the question

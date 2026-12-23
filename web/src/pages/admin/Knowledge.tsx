@@ -202,6 +202,65 @@ export function AddPage() {
 
 /* ---------------- Approvals (§7: diffs, references, conflicts, submitter, reviewer) ---------------- */
 export function ApprovalsPage() {
+  const [tab, setTab] = useState<'knowledge' | 'sales'>('knowledge');
+  const tabs = (
+    <div className="flex flex-wrap gap-2.5 mb-4" role="group" aria-label="What to review">
+      {([['knowledge', 'Knowledge changes'], ['sales', 'Sales examples']] as const).map(([id, label]) => (
+        <button key={id} className={`btn ${tab === id ? 'primary' : ''}`} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>))}
+    </div>);
+  return tab === 'sales' ? <SalesExamples tabs={tabs} /> : <KnowledgeChanges tabs={tabs} />;
+}
+
+/* Owner 2026-12-23: a sales manager reviews every past-chat example before the AI may use it. Best sellers' examples come first. */
+type SalesExample = { id: string; department: string; scenario?: string | null; customer_message?: string | null; agent_response?: string | null;
+  reaction?: string | null; win_kind?: string | null; seller_score?: number | null; moment_at: string; reviewed_at?: string | null; reviewed_by?: string | null };
+const PER_PAGE = 20;
+
+function SalesExamples({ tabs }: { tabs: React.ReactNode }) {
+  const [status, setStatus] = useState('pending'); const [page, setPage] = useState(0); const [sel, setSel] = useState<Set<string>>(new Set());
+  const a = useAction();
+  const { data, error, reload } = useLoad(() => api<{ examples: SalesExample[]; total: number }>(`/v1/sales-memory/examples?status=${status}&limit=${PER_PAGE}&offset=${page * PER_PAGE}`)
+    .then(r => { if (!r.examples.length && page) setPage(page - 1); return r; }), [status, page]);
+  const show = (s: string, p: number) => { setStatus(s); setPage(p); setSel(new Set()); };
+  const decide = (ids: string[], decision: 'approved' | 'rejected') => a.run(async () => {
+    const r = await api<{ reviewed: number }>('/v1/sales-memory/examples/review', { method: 'POST', body: { ids, decision } });
+    toast(`${r.reviewed} ${decision}`); setSel(new Set()); reload();
+  });
+  const pages = data ? Math.ceil(data.total / PER_PAGE) : 0;
+  return (
+    <div className="page">
+      <PageHead title="Approvals" sub="The AI learns only from the sales examples approved here. Reject anything pushy, unclear or that shows a client's name.">
+        <select className="select !w-52" value={status} onChange={e => show(e.target.value, 0)} aria-label="Show">
+          <option value="pending">Waiting for review</option><option value="approved">Approved, in use</option><option value="rejected">Rejected</option></select>
+      </PageHead>
+      {tabs}
+      {a.error && <Banner kind="err" className="mb-3">{a.error}</Banner>}
+      {error ? <Banner kind="err">{error}</Banner> : !data ? <Loading /> : data.examples.length ? (<>
+        <div className="flex flex-wrap items-center gap-3 mb-3"><span className="hint">{data.total.toLocaleString()} examples · best sellers first</span>
+          {sel.size > 0 && <><b>{sel.size} selected</b>
+            {status !== 'approved' && <button className="btn good sm" disabled={a.busy} onClick={() => decide([...sel], 'approved')}>Approve selected</button>}
+            {status !== 'rejected' && <button className="btn bad sm" disabled={a.busy} onClick={() => decide([...sel], 'rejected')}>Reject selected</button>}</>}</div>
+        <div className="grid gap-3.5">{data.examples.map(e => (
+          <article key={e.id} className="card">
+            <div className="flex flex-wrap items-center gap-2"><label className="check font-bold"><input type="checkbox" checked={sel.has(e.id)}
+              onChange={x => { const s = new Set(sel); if (x.target.checked) s.add(e.id); else s.delete(e.id); setSel(s); }} /> {e.scenario || 'Sales example'}</label>
+              <span className="chip">{e.department}</span>{e.win_kind === 'so_far' && <span className="chip amber">Client has not paid yet</span>}
+              <span className="chip">{e.seller_score == null ? 'Seller result unknown' : `Seller result ${Math.round(e.seller_score * 100)} of 100`}</span></div>
+            <dl className="kv mt-3 whitespace-pre-wrap"><dt>Client</dt><dd>{e.customer_message || '—'}</dd><dt>Seller</dt><dd><b>{e.agent_response || '—'}</b></dd>
+              {e.reaction && <><dt>Client then</dt><dd>{e.reaction}</dd></>}</dl>
+            <div className="flex flex-wrap items-center gap-3 mt-3.5">
+              {status !== 'approved' && <button className="btn good" disabled={a.busy} onClick={() => decide([e.id], 'approved')}><Icon name="check" size={15} /> Approve</button>}
+              {status !== 'rejected' && <button className="btn bad" disabled={a.busy} onClick={() => decide([e.id], 'rejected')}><Icon name="x" size={15} /> Reject</button>}
+              <span className="hint">{fmtDate(e.moment_at)}{status === 'pending' ? '' : e.reviewed_by ? ` · reviewed by ${e.reviewed_by}` : ' · in use before reviews started'}</span></div>
+          </article>))}</div>
+        {pages > 1 && <div className="flex items-center gap-3 mt-4"><button className="btn sm" disabled={!page} onClick={() => show(status, page - 1)}>Previous</button>
+          <span className="hint">Page {page + 1} of {pages}</span><button className="btn sm" disabled={page + 1 >= pages} onClick={() => show(status, page + 1)}>Next</button></div>}
+      </>) : <Empty icon="check" title={status === 'pending' ? 'All caught up' : 'Nothing here'} text={status === 'pending' ? 'No sales examples are waiting for your review.' : 'No examples with this status.'} />}
+    </div>
+  );
+}
+
+function KnowledgeChanges({ tabs }: { tabs: React.ReactNode }) {
   const { me, setCounts } = useApp();
   const [view, setView] = useState('open');
   const { data, error, reload } = useLoad(() => api<{ proposals: Proposal[] }>('/v1/knowledge/proposals' + (view ? '?status=' + view : '')).then(r => {
@@ -214,6 +273,7 @@ export function ApprovalsPage() {
           <option value="open">Waiting for review</option><option value="approved">Approved, publishing</option><option value="published">Published</option>
           <option value="changes_requested">Changes requested</option><option value="rejected">Rejected</option><option value="failed">Publication failed</option><option value="">Everything</option></select>
       </PageHead>
+      {tabs}
       {error ? <Banner kind="err">{error}</Banner> : !data ? <Loading /> : data.length ? (
         <div className="grid gap-3.5">{data.map(p => (
           <button key={p.id} className="card text-left hover:border-orange transition-colors" onClick={() => openProposal(p.id, reload, me)}>

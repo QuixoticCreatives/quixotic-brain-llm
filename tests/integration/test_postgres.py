@@ -36,6 +36,10 @@ def setup(stores, settings):
 LV = frozenset({"internal"})
 
 
+def approve_all(ops, reviewer):                       # owner 2026-12-23: no example is used before a manager approves it
+    ops.review_sales_examples([r["id"] for r in ops.sales_examples("pending", None, 100, 0)[0]], "approved", None, reviewer)
+
+
 def publish(stores, ing, admin, depts, title, body, doc_type="policy", item=None, sensitivity="internal"):
     """Store-level publication (the reviewed flow is tested in test_knowledge.py): index, then the atomic switch (§8)."""
     k = stores["knowledge"]
@@ -152,12 +156,15 @@ def test_ops_stores_keys_jobs_logs_feedback_dashboard(stores):
                              "customer_message": "too expensive", "agent_response": "I understand", "outcome": "closed",
                              "sale_value": 180, "discount_given": 10, "currency": "USD", "language": "english",
                              "quality_score": 0.91}, emb.embed("too expensive"), emb.name, sales)
+    assert stores["retrieval"].sales_search(emb.embed("this is too expensive"), emb.name, frozenset({sales}), 5) == []   # not reviewed yet
+    approve_all(ops, admin)
     cases = stores["retrieval"].sales_search(emb.embed("this is too expensive"), emb.name, frozenset({sales}), 5)
     assert [c.outcome for c in cases] == ["closed"]
     assert stores["retrieval"].sales_search(emb.embed("x"), emb.name, frozenset(), 5) == []
     for outcome in ("lost", "ghosted", None, "partly paid"):         # owner 2026-12-22: only chats of clients who paid are examples
         ops.insert_sales_memory({"customer_message": "this is too expensive", "agent_response": f"reply {outcome}", "outcome": outcome},
                                 emb.embed("this is too expensive"), emb.name, sales)
+    approve_all(ops, admin)
     found = stores["retrieval"].sales_search(emb.embed("this is too expensive"), emb.name, frozenset({sales}), 10)
     assert {c.outcome for c in found} <= {"closed", "partly paid"} and "reply partly paid" in {c.agent_response for c in found}
 
@@ -236,6 +243,7 @@ def test_structured_sales_import_list_search_and_undo(stores):          # owner 
                        "agent_response": "I understand", "scenario": "price objection", "stage": "objection", "outcome": "closed"}]).encode()
     assert SalesMemoryImporter(ops, emb, lang, None, None).run(raw, sales, job) == 1
     ops.update_job(job, status="succeeded")
+    approve_all(ops, admin)
     c = stores["retrieval"].sales_search(emb.embed("too expensive"), emb.name, frozenset({sales}), 5)[0]
     assert (c.customer_objection, c.sales_stage) == ("price too high", "objection")
     row = ops.sales_memory_imports()[0]

@@ -1,10 +1,11 @@
 """POST /v1/sales-memory (PRD §37) and the Discord import (PRD §17)."""
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field
 
 from ...analytics import audit
 from ...ingestion.storage import raw_discord_key
@@ -33,6 +34,33 @@ def create(body: SalesMemoryCreate, actor: Principal = Depends(require(P.MANAGE_
     rec.language = rec.language or svc.language.detect(text)
     mid = svc.ops.insert_sales_memory(rec.model_dump(), svc.embedder.embed(text), svc.embedder.name, body.department_id)
     return {"id": str(mid)}
+
+
+class ReviewIn(BaseModel):
+    ids: list[UUID] = Field(min_length=1, max_length=100)
+    decision: Literal["approved", "rejected"]
+
+
+def _reviews(p: Principal):
+    """Whose examples this person reviews: a department manager their own departments, the all-department roles every one (PRD §3)."""
+    return None if p.all_departments else sorted(p.managed_department_ids)
+
+
+@router.get("/examples")
+def examples(status: Literal["pending", "approved", "rejected"] = "pending", limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
+             p: Principal = Depends(require(P.REVIEW_PROPOSALS)), svc: Services = Depends(get_services)):
+    """Owner 2026-12-23: a sales manager reviews every example before it is used in an answer (docs/PRD_GAPS.md)."""
+    rows, total = svc.ops.sales_examples(status, _reviews(p), limit, offset)
+    return {"examples": rows, "total": total}
+
+
+@router.post("/examples/review")
+def review_examples(body: ReviewIn, p: Principal = Depends(require(P.REVIEW_PROPOSALS)), svc: Services = Depends(get_services)):
+    n = svc.ops.review_sales_examples(body.ids, body.decision, _reviews(p), p.user_id)
+    if not n:
+        raise HTTPException(404, "examples not found")
+    audit.record(svc.ops, audit.ADMIN_ACTION, p.user_id, p.employee_id, action="review_sales_examples", decision=body.decision, reviewed=n)
+    return {"reviewed": n}
 
 
 @router.post("/imports", status_code=202)

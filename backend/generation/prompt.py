@@ -382,6 +382,8 @@ def build_user_prompt(context: AnswerContext, question: str) -> str:
     parts.append("</knowledge>")
     if context.sales_cases:
         parts.append("<historical_cases>")
+        if any(s.seller_score is not None for s in context.sales_cases):   # owner 2026-12-23: top sellers first
+            parts.append("Best example first: learn more from [H1] than from the later ones.")
         for i, s in enumerate(context.sales_cases, 1):
             then = f"\ncustomer then: {neutralize(s.reaction)}" if s.reaction else ""
             parts.append(

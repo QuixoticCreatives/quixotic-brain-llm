@@ -112,7 +112,7 @@ export function SalesPage() {
             <input type="file" accept=".json" hidden onChange={e => pick(e.target.files?.[0] || null)} />
           </label></div>
         {a.error && <Banner kind="err">{a.error}</Banner>}
-        {ok && <Banner kind="ok">Uploaded. The chats are being processed below; large files take a few minutes.</Banner>}
+        {ok && <Banner kind="ok">Uploaded. When processing ends, a manager reviews the examples in Approvals › Sales examples before the AI uses them.</Banner>}
         <div className="flex justify-end"><button className="btn primary" disabled={a.busy}><Icon name="cloud" size={17} /> Process conversations</button></div>
       </form>
       <h3 className="font-bold mb-2.5">Imports</h3>

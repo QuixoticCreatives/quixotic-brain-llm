@@ -8,6 +8,12 @@ from pgvector import Vector
 from psycopg.types.json import Jsonb
 
 
+# The words a manager reviewed; any change means the example waits for review again.
+_SAME_WORDS = ("(sales_memories.scenario, sales_memories.customer_message, sales_memories.agent_response, sales_memories.reaction, "
+               "sales_memories.sales_stage, sales_memories.department_id) IS NOT DISTINCT FROM (EXCLUDED.scenario, EXCLUDED.customer_message, "
+               "EXCLUDED.agent_response, EXCLUDED.reaction, EXCLUDED.sales_stage, EXCLUDED.department_id)")
+
+
 class OpsStore:
     def __init__(self, pool, tenant_id: str) -> None:
         self.pool, self.tenant = pool, tenant_id
@@ -275,20 +281,46 @@ class OpsStore:
     def portal_examples(self, source_ids: Sequence[str]) -> dict[str, dict]:
         with self.pool.connection() as c:
             return {r["source_id"]: r for r in c.execute(
-                "SELECT source_id, scenario, customer_message, agent_response, sales_stage, reaction, win_kind, moment_at, department_id "
+                "SELECT source_id, scenario, customer_message, agent_response, sales_stage, reaction, win_kind, moment_at, department_id, seller_score "
                 "FROM sales_memories WHERE tenant_id=%s AND source='portal' AND source_id = ANY(%s)", (self.tenant, list(source_ids))).fetchall()}
 
     def upsert_portal_example(self, rec: dict, embedding: Sequence[float], model: str, department_id: UUID) -> None:
         with self.pool.connection() as c:
             c.execute(
                 "INSERT INTO sales_memories (tenant_id, department_id, channel, scenario, customer_message, agent_response, sales_stage, outcome, "
-                "reaction, win_kind, moment_at, source, source_id, embedding, embedding_model) VALUES (%(t)s,%(dept)s,%(channel)s,%(scenario)s,"
-                "%(customer_message)s,%(agent_response)s,%(sales_stage)s,%(outcome)s,%(reaction)s,%(win_kind)s,%(moment_at)s,'portal',%(source_id)s,"
+                "reaction, win_kind, moment_at, seller_score, source, source_id, embedding, embedding_model) VALUES (%(t)s,%(dept)s,%(channel)s,%(scenario)s,"
+                "%(customer_message)s,%(agent_response)s,%(sales_stage)s,%(outcome)s,%(reaction)s,%(win_kind)s,%(moment_at)s,%(seller_score)s,'portal',%(source_id)s,"
                 "%(emb)s,%(model)s) ON CONFLICT (tenant_id, source, source_id) WHERE source IS NOT NULL DO UPDATE SET "
                 "department_id=EXCLUDED.department_id, scenario=EXCLUDED.scenario, customer_message=EXCLUDED.customer_message, "
                 "agent_response=EXCLUDED.agent_response, sales_stage=EXCLUDED.sales_stage, outcome=EXCLUDED.outcome, reaction=EXCLUDED.reaction, "
-                "win_kind=EXCLUDED.win_kind, moment_at=EXCLUDED.moment_at, embedding=EXCLUDED.embedding, embedding_model=EXCLUDED.embedding_model",
+                "win_kind=EXCLUDED.win_kind, moment_at=EXCLUDED.moment_at, embedding=EXCLUDED.embedding, embedding_model=EXCLUDED.embedding_model, "
+                "seller_score=EXCLUDED.seller_score, "
+                # New words were never reviewed: they wait again. A new score or date alone keeps the manager's decision.
+                f"review_status=CASE WHEN {_SAME_WORDS} THEN sales_memories.review_status ELSE 'pending' END, "
+                f"reviewed_by=CASE WHEN {_SAME_WORDS} THEN sales_memories.reviewed_by END, "
+                f"reviewed_at=CASE WHEN {_SAME_WORDS} THEN sales_memories.reviewed_at END",
                 {**rec, "t": self.tenant, "dept": department_id, "emb": Vector(list(embedding)), "model": model})
+
+    # ---- manager review before an example is used (owner 2026-12-23; backend/api/v1/sales.py) ----
+    def sales_examples(self, status: str, department_ids: Optional[Sequence[UUID]], limit: int, offset: int) -> tuple[list[dict], int]:
+        """`department_ids` None = every department. Best sellers first, so the most useful examples are reviewed first."""
+        where = "m.tenant_id=%(t)s AND m.review_status=%(s)s AND (%(d)s::uuid[] IS NULL OR m.department_id = ANY(%(d)s::uuid[]))"
+        args = {"t": self.tenant, "s": status, "d": None if department_ids is None else list(department_ids), "n": limit, "o": offset}
+        with self.pool.connection() as c:
+            total = c.execute(f"SELECT count(*) AS n FROM sales_memories m WHERE {where}", args).fetchone()["n"]
+            rows = c.execute(
+                "SELECT m.id, d.name AS department, m.scenario, m.customer_message, m.agent_response, m.reaction, m.outcome, m.win_kind, "
+                "m.seller_score, COALESCE(m.source, 'import') AS source, COALESCE(m.moment_at, m.created_at) AS moment_at, m.reviewed_at, "
+                "u.full_name AS reviewed_by FROM sales_memories m JOIN departments d ON d.id = m.department_id LEFT JOIN users u ON u.id = m.reviewed_by "
+                f"WHERE {where} ORDER BY m.seller_score DESC NULLS LAST, m.id LIMIT %(n)s OFFSET %(o)s", args).fetchall()
+        return rows, total
+
+    def review_sales_examples(self, ids: Sequence[UUID], status: str, department_ids: Optional[Sequence[UUID]], reviewer: UUID) -> int:
+        with self.pool.connection() as c:
+            return c.execute(
+                "UPDATE sales_memories SET review_status=%(s)s, reviewed_by=%(by)s, reviewed_at=now() WHERE tenant_id=%(t)s AND id = ANY(%(ids)s) "
+                "AND (%(d)s::uuid[] IS NULL OR department_id = ANY(%(d)s::uuid[]))",
+                {"s": status, "by": reviewer, "t": self.tenant, "ids": list(ids), "d": None if department_ids is None else list(department_ids)}).rowcount
 
     def remove_portal_examples(self, source_ids: Sequence[str]) -> int:
         with self.pool.connection() as c:
@@ -306,12 +338,12 @@ class OpsStore:
             return c.execute(
                 "INSERT INTO sales_memories (tenant_id, department_id, conversation_id, channel, scenario, customer_intent, "
                 "customer_message, agent_response, sales_stage, product, outcome, sale_value, discount_given, currency, "
-                "language, quality_score, customer_objection, embedding, embedding_model, import_job_id) "
+                "language, quality_score, customer_objection, seller_score, embedding, embedding_model, import_job_id) "
                 "VALUES (%(t)s,%(dept)s,%(conversation_id)s,%(channel)s,%(scenario)s,%(customer_intent)s,%(customer_message)s,"
                 "%(agent_response)s,%(sales_stage)s,%(product)s,%(outcome)s,%(sale_value)s,%(discount_given)s,%(currency)s,"
-                "%(language)s,%(quality_score)s,%(customer_objection)s,%(emb)s,%(model)s,%(job)s) RETURNING id",
+                "%(language)s,%(quality_score)s,%(customer_objection)s,%(seller_score)s,%(emb)s,%(model)s,%(job)s) RETURNING id",
                 {**{k: rec.get(k) for k in ("conversation_id", "channel", "scenario", "customer_intent", "customer_message",
                                             "agent_response", "sales_stage", "product", "outcome", "sale_value",
-                                            "discount_given", "currency", "language", "quality_score", "customer_objection")},
+                                            "discount_given", "currency", "language", "quality_score", "customer_objection", "seller_score")},
                  "t": self.tenant, "dept": department_id, "emb": Vector(list(embedding)), "model": model,
                  "job": job_id}).fetchone()["id"]

@@ -62,7 +62,8 @@ def build_examples(rec: dict) -> list[dict]:
             continue
         out.append({"conversation_id": rec["conv_id"], "channel": "discord", "scenario": scenario, "sales_stage": scenario,
                     "customer_message": _AMOUNT.sub("[PRICE]", customer)[:1000], "agent_response": _AMOUNT.sub("[PRICE]", reply)[:1200],
-                    "product": ", ".join(rec.get("items") or []) or None, "outcome": "closed"})
+                    "product": ", ".join(rec.get("items") or []) or None, "outcome": "closed",
+                    "seller_score": rec.get("seller_score")})
     return out[:MAX_PER_CHAT]
 
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class SalesMemoryRecord(BaseModel):
@@ -21,6 +21,7 @@ class SalesMemoryRecord(BaseModel):
     currency: Optional[str] = None
     language: Optional[str] = None
     quality_score: Optional[float] = None    # "quality signals" are not defined in the PRD -> may be None
+    seller_score: Optional[float] = Field(default=None, ge=0, le=1)  # owner 2026-12-23, not in the PRD: the seller's result, never who it is
     customer_objection: Optional[str] = None # PRD §17.2 "Extract Objection" (not in the §16.2 example; stored when given)
 
     def embedding_text(self) -> str:

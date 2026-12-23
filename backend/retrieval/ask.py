@@ -15,8 +15,17 @@ from ..generation.base import GenerationProvider
 from ..generation.prompt import MISSING_COMPANY_INFO, OFF_TOPIC
 from ..generation.tasks import format_problems, run_translation, settle_task, task_instructions
 from ..models import AnswerContext, Candidate
+from ..sales_memory.portal import seller_factor
 from .language import NormalizedQuery
 from .search import SearchService, confidence_label
+
+SELLER_CANDIDATES = 50               # same as the seller extension: ranked from the 50 closest (retrieval/assist.py)
+
+
+def rank_by_seller(cases, weight: Optional[float]) -> list:
+    """Owner 2026-12-23: how alike the situations are x the seller's result, best first."""
+    return sorted(cases, key=lambda c: c.similarity * seller_factor(c.seller_score, weight), reverse=True)
+
 
 # PRD §6 FR-CHAT-04: "If no verified answer is found: 'I couldn't find an approved answer in the company knowledge base.'
 # Offer Report missing information." The exact wording is the PRD's; it is used for every case without approved evidence.
@@ -252,14 +261,17 @@ class AskService:
                                  extra_search_text=interpretation)
         base = dict(confidence=out.confidence, confidence_score=out.confidence_score, query=out.query,
                     retrieved=out.candidates)
-        min_sim = self.settings.sales_history_min_similarity
+        min_sim, weight = self.settings.sales_history_min_similarity, self.settings.sales_seller_weight
         cases = []
         if (self.settings.sales_history_enabled and (include_sales_history or min_sim is not None)   # owner: OFF (2026-10-17)
                 and sales_department_ids and out.embedding is not None):
             cases = self.search.store.sales_search(out.embedding, self.search.embedder.name,
-                                                   sales_department_ids, self.settings.historical_top_k)
+                                                   sales_department_ids,
+                                                   max(SELLER_CANDIDATES, self.settings.historical_top_k) if weight else self.settings.historical_top_k)
             if min_sim is not None:
                 cases = [c for c in cases if c.similarity >= min_sim]
+            if weight:
+                cases = rank_by_seller(cases, weight)[:self.settings.historical_top_k]
         images = list(images)                                                   # owner 2026-10-24: pasted images (per request)
         earlier = bool(images) and images_earlier                                 # QA 2026-10-25: follow-up about an earlier image
         if web_search:                                                           # owner 2026-10-24: user switched Web Search on

@@ -129,6 +129,9 @@ class Settings(BaseSettings):
     # Owner 2026-12-22 "i want fresh seller data in this": whoever may see this department's past chats gets its chats as the sales
     # examples, not mixed with other departments'. Never widens access. Unset = every department the user may see.
     sales_history_department: Optional[str] = None
+    # Owner 2026-12-23: examples of sellers with better results come first. How much the seller's result counts next to how alike the
+    # situations are, 0 to 1. Unset = not counted (docs/PRD_GAPS.md "Top sellers first, reviewed examples only").
+    sales_seller_weight: Optional[float] = None
     # Owner 2026-10-21: a "what should I reply to the client?" question with no policy and no matching past chat gets careful,
     # labelled advice that follows the selling boundaries (never prices/discounts/deadlines). False = PRD §6 FR-CHAT-04 reply.
     general_guidance: bool = False
@@ -255,6 +258,8 @@ class Settings(BaseSettings):
             raise ValueError("require 0 <= confidence_vector_medium <= confidence_vector_high <= 1")
         if self.sales_history_min_similarity is not None and not 0 <= self.sales_history_min_similarity <= 1:
             raise ValueError("sales_history_min_similarity must be between 0 and 1")
+        if self.sales_seller_weight is not None and not 0 <= self.sales_seller_weight <= 1:
+            raise ValueError("sales_seller_weight must be between 0 and 1")
         if not 1 <= self.rerank_top_k <= self.candidate_count:
             raise ValueError("require 1 <= rerank_top_k <= candidate_count")
         if self.generation_reasoning_effort not in (None, "", "minimal", "low", "medium", "high"):

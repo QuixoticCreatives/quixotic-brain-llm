@@ -88,27 +88,27 @@ class RetrievalSQLStore:
         """Examples for the seller extension: the Portal's own plus the reviewed paid chats of the same department."""
         with self.pool.connection() as conn:
             rows = conn.execute(
-                "SELECT id, scenario, customer_message, agent_response, outcome, customer_objection, sales_stage, source_id, "
+                "SELECT id, scenario, customer_message, agent_response, outcome, customer_objection, sales_stage, seller_score, source_id, "
                 "COALESCE(win_kind, 'sale') AS win_kind, COALESCE(moment_at, created_at) AS moment_at, reaction, 1 - (embedding <=> %(emb)s) AS sim "
-                "FROM sales_memories WHERE tenant_id=%(t)s AND embedding_model=%(m)s AND department_id = ANY(%(d)s) "
+                "FROM sales_memories WHERE tenant_id=%(t)s AND embedding_model=%(m)s AND department_id = ANY(%(d)s) AND review_status = 'approved' "
                 "AND ((source = 'portal' AND win_kind = ANY(%(k)s)) OR (source IS NULL AND outcome = ANY(%(paid)s))) "
                 "ORDER BY embedding <=> %(emb)s LIMIT %(n)s",
                 {"emb": Vector(list(embedding)), "t": self.tenant, "m": model, "d": list(department_ids), "n": limit, "k": list(kinds),
                  "paid": list(PAID_OUTCOMES)}).fetchall()
         return [SalesCase(r["id"], r["scenario"], r["customer_message"], r["agent_response"], r["outcome"], float(r["sim"]), r["customer_objection"],
-                          r["sales_stage"], r["source_id"], r["win_kind"], r["moment_at"], r["reaction"]) for r in rows]
+                          r["sales_stage"], r["source_id"], r["win_kind"], r["moment_at"], r["reaction"], r["seller_score"]) for r in rows]
 
     def sales_search(self, embedding: Sequence[float], model: str, department_ids: frozenset[UUID],
                      limit: int) -> list[SalesCase]:
         with self.pool.connection() as conn:
             rows = conn.execute(
-                "SELECT id, scenario, customer_message, agent_response, outcome, customer_objection, sales_stage, "
+                "SELECT id, scenario, customer_message, agent_response, outcome, customer_objection, sales_stage, seller_score, "
                 "1 - (embedding <=> %(emb)s) AS sim "
                 "FROM sales_memories WHERE tenant_id=%(t)s AND embedding_model=%(m)s AND department_id = ANY(%(d)s) "
-                "AND source IS NULL "                 # examples the Portal sends automatically are for its own buttons only
+                "AND source IS NULL AND review_status = 'approved' "                 # examples the Portal sends automatically are for its own buttons only
                 "AND outcome = ANY(%(paid)s) ORDER BY embedding <=> %(emb)s LIMIT %(n)s",
                 {"emb": Vector(list(embedding)), "t": self.tenant, "m": model, "d": list(department_ids), "n": limit,
                  "paid": list(PAID_OUTCOMES)}).fetchall()
         return [SalesCase(r["id"], r["scenario"], r["customer_message"], r["agent_response"], r["outcome"], float(r["sim"]),
-                          r["customer_objection"], r["sales_stage"])
+                          r["customer_objection"], r["sales_stage"], seller_score=r["seller_score"])
                 for r in rows]

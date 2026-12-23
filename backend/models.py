@@ -43,6 +43,7 @@ class SalesCase:
     win_kind: Optional[str] = None               # sale | so_far
     moment_at: Optional[datetime] = None
     reaction: Optional[str] = None               # what the client said next
+    seller_score: Optional[float] = None         # 1 = best seller by share of ended chats paid; None = unknown or too few chats
 
 
 @dataclass

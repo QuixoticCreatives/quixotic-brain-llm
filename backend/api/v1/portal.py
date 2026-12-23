@@ -124,6 +124,7 @@ class ExampleIn(_Strict):
     customer_message: Optional[str] = Field(default=None, max_length=1200)
     agent_response: str = Field(min_length=1, max_length=1200)
     reaction: Optional[str] = Field(default=None, max_length=1200)
+    seller_score: Optional[float] = Field(default=None, ge=0, le=1)      # optional: the seller's result (1 = best), never who it is
 
 
 class ExamplesIn(_Strict):
@@ -134,7 +135,7 @@ class RemoveIn(_Strict):
     source_ids: list[str] = Field(min_length=1, max_length=500)
 
 
-_SAME = ("customer_message", "agent_response", "scenario", "sales_stage", "reaction", "win_kind", "moment_at", "department_id")
+_SAME = ("customer_message", "agent_response", "scenario", "sales_stage", "reaction", "win_kind", "moment_at", "department_id", "seller_score")
 
 
 @router.post("/integrations/portal/sales-examples")
@@ -147,7 +148,7 @@ def receive_examples(body: ExamplesIn, _: bytes = Depends(portal_signed), svc: S
             raise HTTPException(422, "moment_at needs a time zone")
         rec = {k: clean_example(v) if v else None for k, v in e.model_dump(include={"scenario", "sales_stage", "customer_message", "agent_response",
                                                                                  "reaction"}).items()}
-        rec |= dict(source_id=e.source_id, win_kind=e.win_kind, moment_at=e.moment_at, department_id=depts[e.group], channel="discord",
+        rec |= dict(source_id=e.source_id, win_kind=e.win_kind, moment_at=e.moment_at, department_id=depts[e.group], channel="discord", seller_score=e.seller_score,
                     outcome="closed" if e.win_kind == "sale" else "in_progress")
         old = held.get(e.source_id)
         if old and all(old.get(k) == rec[k] for k in _SAME):
