@@ -235,6 +235,9 @@ approve the AI company; try it with 3 to 5 sellers for two weeks (`docs/SELLER_T
 ## 4. Implementation necessities (veto)
 `argon2-cffi`; sessions with SHA-256-hashed 32-byte tokens; `pyotp`+`segno`; Fernet (`cryptography`); SHA-256 API keys; `psycopg` 3 plain SQL + `migrations/*.sql` runner; pgvector `vector(1024)` HNSW cosine (model change = migration + re-index); `sentence-transformers`; `pypdf`, `python-docx`; `boto3`; CPU-only PyTorch; synchronous endpoints; `tenant_id` on business tables; `jobs` table; Caddy HTTPS; Redis queue (60 s socket timeout, blocking wait capped below it; worker loop retries after 5 s on errors); model micro-batch wait bounded by optional `QB_MODEL_QUEUE_TIMEOUT_SECONDS` → 503 + Retry-After 5, abandoned work dropped (❓ owner: value; unset = no limit); `scripts/obsidian_local.py` local contributor repos + Obsidian Git settings (`autoSaveInterval` 2, `autoPullInterval` 5); Obsidian reconcile interval 300 s; `scripts/qa_up.py` QA instance on :8010 against a DB copy; local dev: `scripts/dev_up.py` strips `.env` trailing comments, `.env.example` is a working local template, `requirements-dev.txt` has `moto[server]`; `pillow` (in `requirements-images.txt`, own Docker layer) for image post-processing.
 
+- Claude provider (2026-12-23, owner asked for local testing): short internal tasks get 4,000 extra tokens because current Claude models always
+  think, and use low effort; pasted images are sent; an empty or refused reply is an error. Web Search is still OpenAI only. Not run against the real API.
+
 ## 5. Not built
 PRD §5 non-goals; SSO other than the Portal hand-off above; Google Drive/website/Notion/Slack/email/CRM sources; Qdrant; Phase 5 (fine-tuning, local LLM, voice, agents); CloudWatch dashboards; infra-as-code; §59 metrics other than Recall@5/@10, MRR.
 

@@ -163,17 +163,30 @@ class DeepSeekGenerator(OpenAIGenerator):
 
 
 class ClaudeGenerator(_Interprets):
+    THINKING_ROOM = 4000        # current Claude models always think, and thinking counts against max_tokens
+
     def __init__(self, model: str, max_tokens: int) -> None:
         import anthropic
         self._model, self._max, self._client = model, max_tokens, anthropic.Anthropic(timeout=MODEL_TIMEOUT_SECONDS, max_retries=MODEL_RETRIES)   # reads ANTHROPIC_API_KEY
+        self._short = {} if re.search(r"(sonnet|haiku)-4-5", model) else {"output_config": {"effort": "low"}}   # those reject "effort"
+
+    def _ask(self, system: str, content, max_tokens: int, **extra) -> str:
+        r = self._client.messages.create(model=self._model, max_tokens=max_tokens, system=system,
+                                         messages=[{"role": "user", "content": content}], **extra)
+        text = "".join(b.text for b in r.content if getattr(b, "type", "") == "text").strip()
+        if not text or r.stop_reason == "refusal":
+            raise RuntimeError(f"Claude gave no answer (stop reason: {r.stop_reason})")
+        return text
 
     def _complete(self, system: str, user: str, max_tokens: int) -> str:
-        r = self._client.messages.create(model=self._model, max_tokens=max_tokens, system=system,
-                                         messages=[{"role": "user", "content": user}])
-        return "".join(b.text for b in r.content if getattr(b, "type", "") == "text").strip()
+        return self._ask(system, user, max_tokens + self.THINKING_ROOM, **self._short)
 
     def generate_answer(self, context: AnswerContext, question: str) -> str:
-        r = self._client.messages.create(
-            model=self._model, max_tokens=self._max, system=system_prompt_for(context),
-            messages=[{"role": "user", "content": build_user_prompt(context, question)}])
-        return "".join(b.text for b in r.content if getattr(b, "type", "") == "text").strip()
+        content = user = build_user_prompt(context, question)
+        if context.images:                                     # owner 2026-10-24: pasted images (data URLs) go with the question
+            parts = [re.match(r"data:([^;,]+);base64,(.+)", u, re.S) for u in context.images]
+            if not all(parts):
+                raise ValueError("an attached image is not a base64 data URL")
+            content = [*({"type": "image", "source": {"type": "base64", "media_type": m[1], "data": m[2]}} for m in parts),
+                       {"type": "text", "text": user}]
+        return self._ask(system_prompt_for(context), content, self._max)
