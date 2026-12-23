@@ -76,6 +76,11 @@ class OpsStore:
             return c.execute("UPDATE api_keys SET status='revoked', revoked_at=now() "
                              "WHERE tenant_id=%s AND id=%s AND status='active'", (self.tenant, key_id)).rowcount > 0
 
+    def revoke_user_api_keys(self, user_id: UUID) -> int:
+        with self.pool.connection() as c:
+            return c.execute("UPDATE api_keys SET status='revoked', revoked_at=now() "
+                             "WHERE tenant_id=%s AND created_by=%s AND status='active'", (self.tenant, user_id)).rowcount
+
     # ---- query log & feedback (§21, §35) ----
     def log_query(self, *, user_id: Optional[UUID], api_key_id: Optional[UUID], department_id: Optional[UUID],
                   mode: str, original: str, normalized: str, language: str, confidence: Optional[str],
@@ -265,6 +270,35 @@ class OpsStore:
         with self.pool.connection() as c:
             return c.execute("DELETE FROM sales_memories WHERE tenant_id=%s AND import_job_id=%s",
                              (self.tenant, job_id)).rowcount
+
+    # ---- examples sent by the Portal (backend/api/v1/portal.py) ----
+    def portal_examples(self, source_ids: Sequence[str]) -> dict[str, dict]:
+        with self.pool.connection() as c:
+            return {r["source_id"]: r for r in c.execute(
+                "SELECT source_id, scenario, customer_message, agent_response, sales_stage, reaction, win_kind, moment_at, department_id "
+                "FROM sales_memories WHERE tenant_id=%s AND source='portal' AND source_id = ANY(%s)", (self.tenant, list(source_ids))).fetchall()}
+
+    def upsert_portal_example(self, rec: dict, embedding: Sequence[float], model: str, department_id: UUID) -> None:
+        with self.pool.connection() as c:
+            c.execute(
+                "INSERT INTO sales_memories (tenant_id, department_id, channel, scenario, customer_message, agent_response, sales_stage, outcome, "
+                "reaction, win_kind, moment_at, source, source_id, embedding, embedding_model) VALUES (%(t)s,%(dept)s,%(channel)s,%(scenario)s,"
+                "%(customer_message)s,%(agent_response)s,%(sales_stage)s,%(outcome)s,%(reaction)s,%(win_kind)s,%(moment_at)s,'portal',%(source_id)s,"
+                "%(emb)s,%(model)s) ON CONFLICT (tenant_id, source, source_id) WHERE source IS NOT NULL DO UPDATE SET "
+                "department_id=EXCLUDED.department_id, scenario=EXCLUDED.scenario, customer_message=EXCLUDED.customer_message, "
+                "agent_response=EXCLUDED.agent_response, sales_stage=EXCLUDED.sales_stage, outcome=EXCLUDED.outcome, reaction=EXCLUDED.reaction, "
+                "win_kind=EXCLUDED.win_kind, moment_at=EXCLUDED.moment_at, embedding=EXCLUDED.embedding, embedding_model=EXCLUDED.embedding_model",
+                {**rec, "t": self.tenant, "dept": department_id, "emb": Vector(list(embedding)), "model": model})
+
+    def remove_portal_examples(self, source_ids: Sequence[str]) -> int:
+        with self.pool.connection() as c:
+            return c.execute("DELETE FROM sales_memories WHERE tenant_id=%s AND source='portal' AND source_id = ANY(%s)",
+                             (self.tenant, list(source_ids))).rowcount
+
+    def portal_example_counts(self) -> list[dict]:
+        with self.pool.connection() as c:
+            return c.execute("SELECT d.name AS department, m.win_kind, count(*) AS n FROM sales_memories m JOIN departments d ON d.id = m.department_id "
+                             "WHERE m.tenant_id=%s AND m.source='portal' GROUP BY 1, 2", (self.tenant,)).fetchall()
 
     def insert_sales_memory(self, rec: dict, embedding: Sequence[float], model: str, department_id: UUID,
                             job_id: Optional[UUID] = None) -> UUID:

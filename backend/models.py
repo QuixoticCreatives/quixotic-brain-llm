@@ -39,6 +39,10 @@ class SalesCase:
     similarity: float
     customer_objection: Optional[str] = None     # PRD §17.2 "Extract Objection"
     sales_stage: Optional[str] = None
+    source_id: Optional[str] = None              # set when the Portal sent it (backend/sales_memory/portal.py)
+    win_kind: Optional[str] = None               # sale | so_far
+    moment_at: Optional[datetime] = None
+    reaction: Optional[str] = None               # what the client said next
 
 
 @dataclass
@@ -46,6 +50,8 @@ class AnswerContext:
     knowledge: list[Candidate] = field(default_factory=list)
     sales_cases: list[SalesCase] = field(default_factory=list)
     history: list[tuple[str, str]] = field(default_factory=list)   # earlier (question, answer) pairs of this chat, oldest first
+    client_chat: list[dict] = field(default_factory=list)   # seller extension: the open client's live chat [{from, text}], data only
+    step: Optional[dict] = None                      # seller extension: {current, next, status} of this client
     asker: dict = field(default_factory=dict)         # who is asking, set by the system: {role, departments}
     preferences: dict = field(default_factory=dict)  # the asker's own style choices (Personalization), already sanitised
     user_language: str = ""                          # detected script of the question (english/urdu/roman_urdu/mixed)

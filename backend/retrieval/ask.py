@@ -320,17 +320,17 @@ class AskService:
         return AskResult(answer=text.strip(), found=True, confidence="web", confidence_score=out.confidence_score,
                          sources=[source_of(c) for c in knowledge][:3], web_sources=links, query=out.query, retrieved=out.candidates)
 
-    def _general(self, out, cases, history, asker, preferences, recheck, base, images=(), earlier=False) -> AskResult:
-        """General assistant: always answers. Permitted, published knowledge (filters applied before retrieval, §8/§10) and similar
+    def _general(self, out, cases, history, asker, preferences, recheck, base, images=(), earlier=False, task=None,
+                 client_chat=(), step=None) -> AskResult:
+        """`task`, `client_chat`, `step`: set by the seller extension's buttons (retrieval/assist.py), which fix the task themselves. General assistant: always answers. Permitted, published knowledge (filters applied before retrieval, §8/§10) and similar
         past chats are passed as context; weak matches are left out so they cannot mislead. A missing company fact is a gap (§9)."""
         knowledge = order_by_priority(out.candidates, self.settings.priority_tiers) if out.candidates and out.confidence != "low" else []
         if knowledge and recheck is not None:
             allowed = recheck({c.version_id for c in knowledge})
             knowledge = [c for c in knowledge if c.version_id in allowed]
         # V2 2026-10-26: route the latest message to its task first (owner priority: selected mode > latest instruction > chat).
-        task = None
         classify = getattr(self.generator, "classify_task", None)
-        if classify is not None and getattr(self.settings, "task_routing", True):
+        if task is None and classify is not None and getattr(self.settings, "task_routing", True):
             task = classify(out.query.original, list(history), bool(images))
             if task is not None:
                 task = settle_task(task, out.query.original)
@@ -341,7 +341,7 @@ class AskService:
         context = AnswerContext(knowledge=knowledge, sales_cases=cases, history=list(history), asker=asker or {},
                                 preferences=preferences or {}, general_mode=True,
                                 user_language=getattr(out.query, "language", "") or "", images=list(images),
-                                images_earlier=earlier,
+                                images_earlier=earlier, client_chat=list(client_chat), step=step,
                                 task_rules=task_instructions(task) if task else "", verbosity=_task_verbosity(task))
         def formatted(text: str) -> str:              # requested format checked in code; one corrected rewrite
             problems = format_problems(task, text) if task else []
@@ -355,6 +355,8 @@ class AskService:
         single = task is not None and (task.task == "greeting" or (task.task == "client_reply" and (task.count == 1 or task.lines or task.words)))
         user_text = " ".join([out.query.original, *(h[0] for h in history)])
         recent_text = " ".join([out.query.original, *(h[0] for h in list(history)[-5:])])   # a term mentioned days ago does not unlock an offer
+        if task is not None and task.task == "feedback_explain":      # telling the seller what the client asked for is not an offer
+            user_text = recent_text = " ".join([user_text, *(m["text"] for m in client_chat)])
         money_text = f"{user_text} {((asker or {}).get('client') or {}).get('facts') or ''}"   # amounts the client told us; terms still need knowledge
         if not context.images and _invented_money(text, knowledge, money_text):   # figures in a pasted screenshot are the user's facts
             # QA V2 RT2: the strict retry is a fresh answer, so it goes through the same format check
