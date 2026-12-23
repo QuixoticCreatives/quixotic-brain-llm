@@ -130,6 +130,17 @@ test('the server saying it has no approved answer is never offered as a reply to
   assert.match(out.text,/approved answer/i);assert.match(out.text,/write it yourself/i);
 });
 
+// backend/retrieval/ask.py IMAGES_OFF_TEXT and SAFE_MISSING: also written to the employee, not to the customer.
+for(const [name,note] of [
+  ['images are off',"Image creation is not available in Quixotic AI. I can describe the design in words instead: tell me what it is for and I'll write a clear brief for the designer."],
+  ['the figure is missing',"That is not in the company knowledge base yet, so I can't give you a figure. Please confirm it with your team lead before telling the client."]
+]) for(const goal of ['reply','ideas']) test(`a server note that ${name} is never offered as text for the customer (${goal})`,async()=>{
+  const ask=askSeq(note);
+  const out=await run([C('can you make me a dragon emote?')],ask,{goal});
+  assert.equal(ask.calls.length,1);
+  assert.equal(out.ok,false);assert.equal(out.status,'NEED_CONTEXT');assert.equal(out.draft,null);
+});
+
 test('a data request is labelled as one, not as an order problem',async()=>{
   const out=await run([C('please delete my data')],askSeq('x'));
   assert.equal(out.stage.intent,'data_request');

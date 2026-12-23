@@ -72,38 +72,15 @@ class LazyGenerator:
             log.exception("task classification failed; answering without routing")
             return None
 
-    def direct_image(self, request: str, has_references: bool = False, concept: str = "") -> dict:
-        """Owner 2026-10-25 art-director step; any failure falls back to the user's own words."""
+    def find_answers(self, chat: str) -> str:
+        """Owner 2026-12-22 (client questions). Errors become a clear message; provider details stay in the log."""
         try:
             if self._inner is None:
                 self._inner = self._factory()
-            fn = getattr(self._inner, "direct_image", None)
-            if fn is None:
-                return {"prompt": request, "size": "1024x1024", "background": "opaque"}
-            return fn(request, has_references, concept) if concept else fn(request, has_references)
-        except Exception:
-            log.exception("art-director step failed; using the request as it is")
-            return {"prompt": request, "size": "1024x1024", "background": "opaque"}
-
-    def generate_image(self, model: str, prompt: str, quality: str, size: str, references: list[bytes],
-                       background: str = "auto") -> bytes:
-        """Owner 2026-10-24 image creation (OpenAI image models)."""
-        if self._inner is None:
-            try:
-                self._inner = self._factory()
-            except Exception as exc:
-                raise RuntimeError(f"The answer model is not configured: {exc}") from exc
-        fn = getattr(self._inner, "generate_image", None)
-        if fn is None:
-            raise RuntimeError("Image creation needs the OpenAI provider.")
-        try:
-            return fn(model, prompt, quality, size, references, background)
+            return self._inner.find_answers(chat)
         except Exception as exc:
-            log.exception("image generation failed")
-            msg = str(exc)
-            if "safety" in msg.lower() or "moderation" in msg.lower():
-                raise RuntimeError("That image request was blocked by the safety filter. Please rephrase it.") from exc
-            raise RuntimeError("Image creation is not available right now. Please try again.") from exc
+            log.exception("finding answers in a chat failed")
+            raise RuntimeError("The assistant cannot read the chat right now. You can still fill in the answers yourself.") from exc
 
     def translate_for_client(self, text: str, target: str = "English", slang: bool = False) -> str:
         """Owner-approved addition (docs/PRD_GAPS.md §0). Errors become a clear message; provider details stay in the log."""

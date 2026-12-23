@@ -20,6 +20,14 @@ FINAL_RANGE = (5, 8)
 EMBEDDING_DIM = 1024
 
 
+def _not_placeholder(name: str, v: str) -> str:
+    """Security hardening 2026-11-14: the .env.example placeholders are long enough to pass the length check, so they are
+    refused by name."""
+    if "change-me" in v.lower() or "changeme" in v.lower():
+        raise ValueError(f"{name} is a placeholder: generate a random value (python -c \"import secrets; print(secrets.token_urlsafe(48))\")")
+    return v
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="QB_", env_file=".env", extra="ignore")
 
@@ -110,6 +118,9 @@ class Settings(BaseSettings):
     # Owner decision (2026-10-17): past sales chats are OFF — answers come only from approved knowledge (PRD §1, §7, §8).
     # While False, no past chat is retrieved in any mode and `sales_history_min_similarity` has no effect.
     sales_history_enabled: bool = False
+    # Owner 2026-12-22 "i want fresh seller data in this": whoever may see this department's past chats gets its chats as the sales
+    # examples, not mixed with other departments'. Never widens access. Unset = every department the user may see.
+    sales_history_department: Optional[str] = None
     # Owner 2026-10-21: a "what should I reply to the client?" question with no policy and no matching past chat gets careful,
     # labelled advice that follows the selling boundaries (never prices/discounts/deadlines). False = PRD §6 FR-CHAT-04 reply.
     general_guidance: bool = False
@@ -121,8 +132,6 @@ class Settings(BaseSettings):
     web_search_enabled: bool = False
     # Owner 2026-10-24: "generate images the user asks for". OpenAI image model (measured: gpt-image-1-mini works on this
     # account, gpt-image-1 does not exist for it). Unset = image creation off. Quality: low | medium | high (cost and speed).
-    image_model: Optional[str] = None
-    image_quality: str = "medium"
 
     # ---- pluggable providers (PRD §24, §27, §28) -------------------------------------
     embedding_provider: str = "bge-m3"     # PRD §24.1 initial model to evaluate
@@ -135,6 +144,9 @@ class Settings(BaseSettings):
     # OpenAI reasoning models only (gpt-5 family, o-series): minimal | low | medium | high. Unset = the model's default.
     # Lower is faster (PRD §2: p95 answer < 8 s); higher thinks longer.
     generation_reasoning_effort: Optional[str] = None
+    # Security audit 2026-11-14 (F1): paid model calls (ask, translate, image) per signed-in user per minute. PRD is silent:
+    # implementation necessity, owner-vetoable (docs/PRD_GAPS.md). 0 = no limit. API keys keep their own per-key limit.
+    user_ai_requests_per_minute: int = 20
 
     # ---- knowledge priority (PRD §20) -----------------------------------------------
     # PRD names the four tiers but not which document_type belongs to which. JSON object,
@@ -146,14 +158,14 @@ class Settings(BaseSettings):
     def _secret(cls, v: str) -> str:
         if len(v) < 32:
             raise ValueError("session_secret must be at least 32 characters (HS256 JWT signing key)")
-        return v
+        return _not_placeholder("session_secret", v)
 
     @field_validator("field_encryption_key")
     @classmethod
     def _enc(cls, v: str) -> str:
         if len(v) < 32:
             raise ValueError("field_encryption_key must be at least 32 characters")
-        return v
+        return _not_placeholder("field_encryption_key", v)
 
     @field_validator("public_url")
     @classmethod
@@ -161,6 +173,16 @@ class Settings(BaseSettings):
         if not v.startswith(("https://", "http://")):
             raise ValueError("public_url must start with https:// (or http:// for local development)")
         return v.rstrip("/")
+
+    @model_validator(mode="after")
+    def _https_is_production(self):
+        """Security hardening 2026-11-14: an https public_url is a real deployment, so the development shortcuts are refused."""
+        if self.public_url.startswith("https://"):
+            if self.mail_backend == "console":
+                raise ValueError("mail_backend=console writes reset links to the log; use smtp when public_url is https")
+            if not self.admin_mfa_required:
+                raise ValueError("admin_mfa_required must be true when public_url is https (PRD §5 FR-AUTH-06)")
+        return self
 
     @field_validator("mail_backend")
     @classmethod

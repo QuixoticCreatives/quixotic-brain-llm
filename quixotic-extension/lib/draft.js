@@ -11,7 +11,7 @@ import {verifyReply} from './verify.js';
 const THREE_WAY=new Set(['reply','answer_only']);
 const ALT_LABELS=['Short','Warm'];
 const REWRITE_GOALS=new Set(['shorter','warmer','direct','natural']);
-const SERVER_NOTE=/I couldn'?t find an approved answer in the company knowledge base|I'm Quixotic AI, the office assistant/i;
+const SERVER_NOTE=/I couldn'?t find an approved answer in the company knowledge base|I'm Quixotic AI, the office assistant|Image creation is not available in Quixotic AI|That is not in the company knowledge base yet/i;
 
 // Models sometimes wrap the reply as a quote or label it; employees should get text they can paste as is.
 export function cleanDraft(text){

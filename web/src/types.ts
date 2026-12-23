@@ -33,14 +33,25 @@ export interface Chat { id: string; title: string; updated_at: string }
 
 export interface Source { title: string; section?: string | null; version: number; updated?: string | null; document_id?: string; version_id?: string }
 
+/* Owner 2026-12-22: get-to-know-you questions for a client (backend/client_memory/discovery.py) */
+export interface ClientRef { id: string; name: string }
+export interface ClientQuestion {
+  id: string; kind: 'style' | 'need'; ask: string; label: string; options: { key: string; label: string }[];
+  answered: null | 'yes' | 'declined'; answer: string; memory_id: string | null;
+}
+export interface ClientGuide {
+  client: ClientRef | null; status: 'not_asked' | 'partly' | 'asked'; hold: boolean;
+  next_questions: { id: string; kind: string; ask: string }[]; tips: string[];
+  lean: { axis: string; letter: string | null; label: string; evidence: string }[]; questions: ClientQuestion[];
+}
+
 export type Msg =
   | { role: 'user'; text: string; images?: string[] }
-  | { role: 'ai'; kind: 'image'; question: string; image: string; prompt?: string; caption?: string; files?: { name: string; image: string }[]; references?: string[]; quality?: string }
   | { role: 'ai'; loading: true; note?: string }
   | { role: 'ai'; error: string; question: string }
   | { role: 'ai'; kind: 'search'; question: string; results: { source: string; text: string }[] }
   | { role: 'ai'; kind: 'translate'; question: string; english: string; target?: string; source?: string }
   | {
       role: 'ai'; kind: 'ask'; question: string; query_id?: string; answer: string; confidence?: string; web_sources?: { title: string; url: string }[];
-      sources: Source[]; found: boolean; helpful?: boolean; reasons?: string[]; gap_id?: string;
+      sources: Source[]; found: boolean; helpful?: boolean; reasons?: string[]; gap_id?: string; guide?: ClientGuide;
     };

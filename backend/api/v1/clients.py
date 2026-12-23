@@ -13,11 +13,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
+from ...client_memory.discovery import answer_to_fact, build_guide, parse_found
 from ...client_memory.rules import CATEGORIES, STATUSES, MemoryError_
 from ...permissions.access import PermissionDenied, Principal
 from ...permissions.roles import P
-from ..deps import get_services, require
+from ..deps import ai_budget, get_services, require
 from ..services import Services
+from .system import answers_paused
 
 router = APIRouter(prefix="/v1/clients", tags=["clients"])
 
@@ -39,6 +41,17 @@ class MemoryIn(BaseModel):
     order_ref: Optional[str] = Field(default=None, max_length=80)
     valid_until: Optional[datetime] = None
     supersedes_memory_id: Optional[UUID] = None
+
+
+class AnswerIn(BaseModel):
+    question_id: str = Field(max_length=40)
+    option: Optional[str] = Field(default=None, max_length=40)
+    words: str = Field(default="", max_length=2000)       # what the client said, in their own words
+    declined: bool = False                                # the client would rather not say: recorded, so nobody asks again
+
+
+class ChatIn(BaseModel):
+    text: str = Field(min_length=1, max_length=12000)     # implementation limit (docs/PRD_GAPS.md): bounds the model call
 
 
 def _scope(p: Principal) -> Optional[set]:
@@ -151,3 +164,49 @@ def delete_memory(memory_id: UUID, p: Principal = Depends(require(P.ASK)), svc: 
     except PermissionDenied:
         raise HTTPException(404, "memory not found") from None
     return Response(status_code=204)
+
+
+# ---- get-to-know-you questions (owner 2026-12-22, docs/PRD_GAPS.md "Client questions") ----
+def client_guide(store, client_id: UUID, departments: Optional[set], hold: bool = False) -> dict:
+    client = store.get_client(client_id, departments)
+    return {"client": {"id": str(client["id"]), "name": client["display_name"]}, **build_guide(store.current(client_id, departments), hold)}
+
+
+@router.get("/{client_id}/guide")
+def get_guide(client_id: UUID, p: Principal = Depends(require(P.ASK)), svc: Services = Depends(get_services)):
+    try:
+        return client_guide(_store(svc), client_id, _scope(p))
+    except PermissionDenied:
+        raise HTTPException(404, "client not found") from None
+
+
+@router.post("/{client_id}/answers", status_code=201)
+def add_answer(client_id: UUID, body: AnswerIn, p: Principal = Depends(require(P.ASK)), svc: Services = Depends(get_services)):
+    """Save one answer as a sourced fact and return what is still open."""
+    store = _store(svc)
+    try:
+        store.get_client(client_id, _scope(p))            # 404 before any hint about the answer
+        store.add_memory(client_id, answer_to_fact(body.question_id, body.option, body.words, body.declined), p.user_id, _scope(p))
+        return client_guide(store, client_id, _scope(p))
+    except PermissionDenied:
+        raise HTTPException(404, "client not found") from None
+    except MemoryError_ as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@router.post("/{client_id}/answers/find")
+def find_answers(client_id: UUID, body: ChatIn, p: Principal = Depends(require(P.ASK)), svc: Services = Depends(get_services)):
+    """Propose answers found in a chat the employee pasted. Nothing is saved here: the employee confirms each one."""
+    try:
+        _store(svc).get_client(client_id, _scope(p))
+    except PermissionDenied:
+        raise HTTPException(404, "client not found") from None
+    paused = answers_paused(svc)                          # §7 System incident control covers every model call
+    if paused:
+        raise HTTPException(503, paused)
+    ai_budget(svc, p.user_id)
+    try:
+        raw = svc.ask.generator.find_answers(body.text)
+    except RuntimeError as e:
+        raise HTTPException(503, str(e)) from None
+    return {"found": parse_found(raw, body.text)}
