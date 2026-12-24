@@ -28,6 +28,8 @@ window.fetch=async(url,init={})=>{
   if(u.includes('/v1/ask')){const q=JSON.parse(init.body).question;window.__asks.push(q);
     return json({answer:window.__answers[Math.min(window.__asks.length,window.__answers.length)-1],confidence:'high'});}
   if(u.includes('/v1/auth/me')) return json({departments:[{id:'d1',name:'Sales'}]});
+  if(u.includes('/v1/clients/reminder')) return json(window.__reminder||{client:null,status:'not_asked',hold:false,tips:[],
+    next_questions:[{id:'detail',kind:'style',ask:'Do you like a quick version or all the details?'},{id:'stream',kind:'need',ask:'What do you stream, and what vibe is your channel?'}]});
   if(u.includes('/v1/clients')) return json({clients:[],items:[]});
   return json({});
 };

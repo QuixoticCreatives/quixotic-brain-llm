@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from ...client_memory.discovery import answer_to_fact, build_guide, parse_found
+from ...client_memory.discovery import answer_to_fact, build_guide, looks_upset, parse_found
 from ...client_memory.rules import CATEGORIES, STATUSES, MemoryError_
 from ...permissions.access import PermissionDenied, Principal
 from ...permissions.roles import P
@@ -109,6 +109,24 @@ def create_client(body: ClientIn, p: Principal = Depends(require(P.ASK)), svc: S
 def find_clients(q: str = "", p: Principal = Depends(require(P.ASK)), svc: Services = Depends(get_services)):
     names = _names(svc)
     return {"clients": [_client_out(c, names) for c in _store(svc).find_clients(q[:120], _scope(p))]}
+
+
+class ReminderIn(BaseModel):
+    client_id: Optional[UUID] = None              # the open chat's saved client, if there is one
+    latest: str = Field(default="", max_length=1000)   # the client's latest message: only checked for upset words, never stored
+
+
+@router.post("/reminder")
+def reminder(body: ReminderIn, p: Principal = Depends(require(P.ASK)), svc: Services = Depends(get_services)):
+    """Seller extension (owner 2026-12-24): the get-to-know reminder shown under every reply. No model call, nothing saved.
+    POST so the client's words never sit in a URL. Same department rule as the other client routes."""
+    hold = looks_upset(body.latest)
+    if body.client_id is None:
+        return {"client": None, **build_guide([], hold)}
+    try:
+        return client_guide(_store(svc), body.client_id, _scope(p), hold)
+    except PermissionDenied:
+        raise HTTPException(404, "client not found") from None
 
 
 @router.get("/{client_id}")

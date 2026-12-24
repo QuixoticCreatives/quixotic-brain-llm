@@ -115,3 +115,33 @@ def test_upset_client_is_helped_first(stack):
     svc, client, gen, h, cid = _ready(stack)
     r = client.post("/v1/ask", headers=h, json={"question": "client is very angry, order is late", "client_id": cid}).json()
     assert r["answer"] and r["client_guide"]["hold"] is True and r["client_guide"]["next_questions"] == []
+
+
+# ---- the seller extension's reminder (owner 2026-12-24: remind to ask the get-to-know questions, the reply still comes) ----
+def test_extension_reminder_for_a_new_client_and_for_a_saved_one(stack):
+    svc, client, gen, h, cid = _ready(stack)
+    r = client.post("/v1/clients/reminder", headers=h, json={"latest": "yo can u make a valorant banner?"})
+    assert r.status_code == 200, r.text
+    g = r.json()
+    assert g["client"] is None and g["status"] == "not_asked" and g["hold"] is False and len(g["next_questions"]) == 2
+
+    g = client.post("/v1/clients/reminder", headers=h, json={"client_id": cid, "latest": "hey"}).json()
+    assert g["client"] == {"id": cid, "name": "NightOwl"} and g["status"] == "not_asked"
+    for q in g["questions"]:
+        if q["options"]:
+            _answer(client, h, cid, question_id=q["id"], option=q["options"][0]["key"], words="ok")
+        else:
+            _answer(client, h, cid, question_id=q["id"], words="ok")
+    g = client.post("/v1/clients/reminder", headers=h, json={"client_id": cid, "latest": "hey"}).json()
+    assert g["status"] == "asked" and g["next_questions"] == []
+    assert gen.contexts == []                                           # no paid model call for the reminder
+
+
+def test_extension_reminder_holds_questions_for_an_upset_client_and_keeps_departments(stack):
+    svc, client, gen, h, cid = _ready(stack)
+    g = client.post("/v1/clients/reminder", headers=h, json={"latest": "this is a scam, i want my money back"}).json()
+    assert g["hold"] is True and g["next_questions"] == []
+    hf = login(client, "cl_fin")
+    assert client.post("/v1/clients/reminder", headers=hf, json={"client_id": cid, "latest": "hi"}).status_code == 404
+    assert client.post("/v1/clients/reminder", headers=h, json={"latest": "x" * 1001}).status_code == 422
+    assert client.post("/v1/clients/reminder", json={"latest": "hi"}).status_code in (401, 403)

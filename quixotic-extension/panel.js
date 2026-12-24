@@ -13,6 +13,7 @@ import {highlightParts} from './lib/highlight.js';
 import {parseOptions} from './lib/options.js';
 import {warningsFor} from './lib/warnings.js';
 import {STAGES as CONV_STAGES,INTENTS} from './lib/stage.js';
+import {fetchReminder,reminderView} from './lib/reminder.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,props={},...kids)=>{const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n;};
@@ -284,6 +285,29 @@ async function generate(goal){
 
 const countOf=(n,word)=>`${n} ${word}${n===1?'':'s'}`;
 
+// Get-to-know reminder (owner 2026-12-24): shown under the reply, never instead of it. "Not yet" is remembered while the panel is open.
+const remind={guide:null,notYet:new Set(),seq:0};
+function renderReminder(){
+  const v=reminderView(remind.guide,{notYet:remind.notYet});
+  $('remind').hidden=!v.show;if(!v.show) return;
+  $('remindTitle').textContent=v.title;
+  $('remindAsked').textContent=v.askedPrompt||'';$('remindAsked').hidden=!v.askedPrompt;$('remindAskedBtns').hidden=!v.askedPrompt;
+  $('remindText').textContent=v.text;$('remindText').hidden=!v.text;
+  $('remindQs').replaceChildren(...v.questions.map(q=>{const b=el('button',{type:'button',textContent:'Copy'});
+    b.addEventListener('click',()=>copyText(q.ask,'Question copied. Ask it when it feels natural.'));
+    return el('div',{className:'rq'},el('span',{textContent:q.ask}),b);}));
+  $('remindTips').hidden=!v.tips.length;$('remindTips').replaceChildren(...v.tips.map(t=>el('li',{textContent:t})));
+}
+async function loadReminder(latest){
+  const mine=++remind.seq;remind.guide=null;renderReminder();
+  let guide=null;
+  try{guide=await fetchReminder({api:await quixoticApi(),clientId:brain.client?.id,latest});}
+  catch{/* optional: the reply is already shown; an older server without the route just shows no reminder */}
+  if(mine===remind.seq){remind.guide=guide;renderReminder();}     // a newer click wins
+}
+$('remindYes').addEventListener('click',()=>showTab('brain'));
+$('remindNotYet').addEventListener('click',()=>{if(remind.guide?.client) remind.notYet.add(remind.guide.client.id);renderReminder();});
+
 async function suggest(goal='reply'){
   state.goal=goal;
   const busy=$('go');busy.disabled=true;busy.textContent='✦ Reading the conversation…';status('');$('gateCard').hidden=true;
@@ -298,6 +322,7 @@ async function suggest(goal='reply'){
     showOptions(options,options[0]);
     $('personal').hidden=!confirmed().length;
     $('result').hidden=false;
+    loadReminder(out.latest?.content||'');
     // Prompt pack §20/§21: what the reply is based on, quoting the evidence messages; confidence is the model's guess, not proof.
     const said=(out.evidence||[]).map(id=>out.chat.find(m=>m.id===id)).filter(Boolean);
     const handoff=out.status==='HUMAN_HANDOFF';
