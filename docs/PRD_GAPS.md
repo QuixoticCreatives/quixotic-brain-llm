@@ -207,6 +207,12 @@ optional `client_id` on `/v1/ask`, `web/src/components/ClientGuide.tsx`. Test ev
 - **Gap:** the PRD has no extension reminder. "Chat just started" is taken to mean the client has no saved answers yet (`status: not_asked`), or there is no saved client.
 - **Not covered:** the Portal's Sales Hub extension (`/v1/portal/assist`) still shows no reminder; that one is off by default.
 
+### Portal departments and Maqsad for everyone (owner 2026-12-25; not in the PRD)
+- **Owner decisions (2026-12-25):** every Portal user may use Maqsad, trainees too (Portal `MAQSAD_ROLES=*`, a sidebar entry "Use Maqsad AI" right below Help). Answers follow the person's department: the Portal's department sets the Maqsad department on each hand-off. Admins see what is missing (the existing knowledge-gap list: the question and how many asked), **not** who asked; FR-CHAT-09 stays.
+- **Changes the 2026-11-04 rule "departments are never touched"**, only when `QB_PORTAL_DEPARTMENT_MAP` is set: JSON `{"Portal department name": "Maqsad department name"}`, names matched without case or extra spaces. The hand-off claim is `portal_department` (the Portal sends its department name). A mapped name replaces the person's departments with that one, audited (`portal_department_set`) and their Obsidian view refreshed. A name not on the list, or no claim, changes nothing, so an admin's manual choice stays. A list naming a Maqsad department that doesn't exist or is archived is audited (`portal_department_unknown`), and sign-in still works.
+- **Gap:** the PRD has no Portal department rule, and the real Portal department names aren't known here, so the list is the owner's to fill (no guessed defaults). Empty list = the old behaviour.
+- **Already true, no change needed:** past-chat examples follow the person's departments. `QB_SALES_HISTORY_DEPARTMENT` (Fresh Seller) is used only when the person can see that department, so an upseller gets Upseller chats.
+
 ### Maqsad in the seller extension (owner 2026-11-06 design, build asked 2026-12-23; not in the PRD)
 A button in the Quixotic Seller extension -> Sales Hub ("the Portal") -> `POST /v1/portal/assist`. Off unless `QB_PORTAL_ASSIST_ENABLED=true`.
 

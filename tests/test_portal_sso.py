@@ -20,7 +20,7 @@ from backend.retrieval.search import SearchService
 from tests.conftest import make_settings
 from tests.fakes import FakeEmbedder, FakeGenerator, FakeSessions, FakeStore, cand
 from tests.test_keys_and_chats import Chats
-from tests.test_security_and_api import Ops, SALES, SECRET, Users
+from tests.test_security_and_api import HR, Ops, SALES, SECRET, Users
 
 ISS, HOOK = "https://portal.test", "h" * 40
 KEY = Ed25519PrivateKey.generate()
@@ -456,3 +456,53 @@ def test_the_portal_role_update_is_limited_to_the_tenant():
     UserStore(Pool(), "quixotic").apply_portal_role(uuid4(), True)
     UserStore(Pool(), "quixotic").sync_portal_profile(uuid4(), "N", None, "")
     assert all("tenant_id" in q for q in seen if q.lstrip().startswith("UPDATE"))
+
+
+# ---- the Portal's department sets the Maqsad department (owner 2026-12-25: answers follow the person's department) ----
+MAP = {"Fresh Sellers": "Sales", "hr": "HR"}
+
+
+def _with_departments(**settings):
+    c, svc = make(portal_department_map=MAP, **settings)
+    def update_user(uid, role=None, department_ids=None, **_):          # mirrors UserStore.update_user (SQL checked on Postgres)
+        u = svc.users.get(uid)
+        if department_ids is not None:
+            svc.users.depts[u["employee_id"]] = set(department_ids)
+    svc.users.update_user = update_user
+    return c, svc
+
+
+def _set(svc): return [r[2] for r in svc.ops.audit_rows if r[0] == "permission_change" and r[2].get("action") == "portal_department_set"]
+
+
+def test_the_portal_department_becomes_the_maqsad_department_on_every_sign_in():
+    c, svc = _with_departments()
+    assert handoff(c, token(portal_department="Fresh Sellers")).status_code == 303
+    assert svc.users.depts["sara.k"] == {SALES} and len(_set(svc)) == 1
+    assert handoff(c, token(portal_department="  HR ")).status_code == 303          # names match without case or extra spaces
+    assert svc.users.depts["sara.k"] == {HR} and len(_set(svc)) == 2
+    assert handoff(c, token(portal_department="HR")).status_code == 303
+    assert len(_set(svc)) == 2                                                     # no change, no audit row
+
+
+def test_an_unlisted_or_missing_department_changes_nothing():
+    c, svc = _with_departments()
+    handoff(c, token(portal_department="Fresh Sellers"))
+    for claim in ("Cleaning", None, 7, ""):
+        assert handoff(c, token(portal_department=claim)).status_code == 303
+        assert svc.users.depts["sara.k"] == {SALES}                                # an admin's choice is never wiped
+
+
+def test_without_a_list_the_portal_department_is_ignored():
+    c, svc = make()
+    svc.users.update_user = lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not change departments"))
+    assert handoff(c, token(portal_department="Fresh Sellers")).status_code == 303
+    assert svc.users.depts["sara.k"] == set()
+
+
+def test_a_list_naming_a_maqsad_department_that_does_not_exist_is_refused_loudly():
+    c, svc = _with_departments()
+    svc.settings.portal_department_map = {"Fresh Sellers": "Nope"}
+    assert handoff(c, token(portal_department="Fresh Sellers")).status_code == 303    # sign-in still works
+    assert svc.users.depts["sara.k"] == set()
+    assert any(r[2].get("action") == "portal_department_unknown" for r in svc.ops.audit_rows)

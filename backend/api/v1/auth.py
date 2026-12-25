@@ -28,7 +28,7 @@ from ...learning.feedback import style_hints
 from ...notifications.mail import reset_email, send_safely, verification_email
 from ...permissions.access import Principal
 from ...permissions.roles import ROLE_LABELS, Role, permissions_of
-from ..deps import (apply_portal_admin, CSRF_COOKIE, SESSION_COOKIE, SessionInfo, current_principal, current_session, get_services,
+from ..deps import (apply_portal_admin, apply_portal_department, CSRF_COOKIE, SESSION_COOKIE, SessionInfo, current_principal, current_session, get_services,
                     mfa_required)
 from ..services import Services
 from .integrations import valid_signature
@@ -172,6 +172,7 @@ async def portal_login(request: Request, svc: Services = Depends(get_services)):
                                           _email(claims), claims["_username"])
         # Owner rule: Portal Admin = Maqsad admin. Only a boolean `true` counts; a missing or any other claim is not admin.
         apply_portal_admin(svc, user, claims.get("portal_admin") is True)
+        apply_portal_department(svc, user, claims.get("portal_department"))   # owner 2026-12-25: answers follow the department
         user = svc.users.get(user["id"])
     except _Refused as e:
         raise _refuse(svc, str(e), request, sub=sub)

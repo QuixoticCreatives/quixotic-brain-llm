@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     portal_assist_enabled: bool = False               # Maqsad's buttons in the seller extension (docs/PRD_GAPS.md); off = 404
     portal_so_far_examples: bool = False              # also use examples of chats with no payment yet (owner 2026-12-22: paid only)
     portal_session_ttl_seconds: int = 28800           # 8 h for sessions made from a Portal hand-off
+    # Owner 2026-12-25: the Portal's department sets the Maqsad department on each hand-off. JSON {"Portal name": "Maqsad name"};
+    # empty = departments are never touched (the old rule). A Portal department not in the list changes nothing.
+    portal_department_map: dict[str, str] = {}
 
     # ---- ingestion (PRD §13) — PRD gives no sizes ------------------------------------
     max_upload_bytes: int                  # PRD §51 "Upload size limits" without a number

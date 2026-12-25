@@ -72,6 +72,32 @@ def apply_portal_admin(svc: Services, user: dict, portal_admin: bool) -> bool:
     return True
 
 
+def apply_portal_department(svc: Services, user: dict, portal_department) -> bool:
+    """Owner 2026-12-25 (docs/PRD_GAPS.md "Portal departments"): the Portal's department, through the owner's list
+    (settings.portal_department_map), becomes the person's only Maqsad department. Not in the list, or no list: nothing changes.
+    A list naming a Maqsad department that doesn't exist is a setup mistake: audited, and the person's departments stay as they are."""
+    mapping = {" ".join(k.split()).casefold(): v for k, v in (svc.settings.portal_department_map or {}).items()}
+    if not mapping or not isinstance(portal_department, str):
+        return False
+    target = mapping.get(" ".join(portal_department.split()).casefold())
+    if not target:
+        return False
+    from ..analytics import audit
+    d = svc.users.department_by_name(target)
+    if not d or d.get("status", "active") != "active":
+        audit.record(svc.ops, audit.PERMISSION_CHANGE, user["id"], user["employee_id"], action="portal_department_unknown",
+                     actor="portal", department=target)
+        return False
+    if set(svc.users.principal(user).department_ids) == {d["id"]}:
+        return False
+    svc.users.update_user(user["id"], department_ids=[d["id"]])
+    audit.record(svc.ops, audit.PERMISSION_CHANGE, user["id"], user["employee_id"], action="portal_department_set",
+                 actor="portal", department=target)
+    from ..knowledge.vault_sync import queue_refresh_for_user
+    queue_refresh_for_user(svc, user["id"], None)
+    return True
+
+
 def current_session(request: Request, authorization: Optional[str] = Header(default=None),
                     svc: Services = Depends(get_services)) -> SessionInfo:
     """A live session of an Active account. MFA is NOT checked here (the MFA endpoints use this directly)."""
